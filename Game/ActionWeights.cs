@@ -14,6 +14,7 @@ internal sealed class ActionWeights
     public RecoveryWeights Recovery { get; }
     public BallBehaviorWeights BallBehavior { get; }
     public EngagementTimingWeights EngagementTiming { get; }
+    public PostPlayExitWeights PostPlayExit { get; }
     public KickoffWeights Kickoff { get; }
     public PlayerRatingWeights PlayerRatings { get; }
 
@@ -29,6 +30,7 @@ internal sealed class ActionWeights
         Recovery = file.Recovery;
         BallBehavior = file.BallBehavior;
         EngagementTiming = file.EngagementTiming;
+        PostPlayExit = file.PostPlayExit;
         Kickoff = file.Kickoff;
         PlayerRatings = file.PlayerRatings;
         Situational.Validate();
@@ -37,6 +39,7 @@ internal sealed class ActionWeights
         Recovery.Validate();
         BallBehavior.Validate();
         EngagementTiming.Validate();
+        PostPlayExit.Validate();
         Kickoff.Validate();
         PlayerRatings.Validate();
     }
@@ -75,6 +78,7 @@ internal sealed class ActionWeightsFile
     public required RecoveryWeights Recovery { get; init; }
     public required BallBehaviorWeights BallBehavior { get; init; }
     public required EngagementTimingWeights EngagementTiming { get; init; }
+    public required PostPlayExitWeights PostPlayExit { get; init; }
     public required KickoffWeights Kickoff { get; init; }
     public required PlayerRatingWeights PlayerRatings { get; init; }
 }
@@ -215,14 +219,18 @@ internal sealed class TackleEffectWeights
     public required float EscapeMomentumRetention { get; init; }
     public required float CompletedTackleDownSeconds { get; init; }
     public required float DominantTackleDownSeconds { get; init; }
+    public required float ContactMoveSeconds { get; init; }
 
     public void Validate()
     {
         foreach (float seconds in new[] { MissedTackleDownSeconds,
             GlanceRecoverySeconds, WrapRecoverySeconds, EscapeRecoverySeconds,
-            CompletedTackleDownSeconds, DominantTackleDownSeconds })
+            CompletedTackleDownSeconds, DominantTackleDownSeconds,
+            ContactMoveSeconds })
             if (!float.IsFinite(seconds) || seconds < 0f)
                 throw new InvalidDataException("Invalid TackleEffects duration.");
+        if (ContactMoveSeconds <= 0f)
+            throw new InvalidDataException("Invalid tackle contact movement duration.");
         foreach (float retention in new[] { GlanceMomentumRetention,
             WrapMomentumRetention, EscapeMomentumRetention })
             if (!float.IsFinite(retention) || retention is < 0f or > 1f)

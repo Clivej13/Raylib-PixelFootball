@@ -142,14 +142,16 @@
     "EscapeRecoverySeconds": 0.15,
     "EscapeMomentumRetention": 0.9,
     "CompletedTackleDownSeconds": 1.1,
-    "DominantTackleDownSeconds": 1.2
+    "DominantTackleDownSeconds": 1.2,
+    "ContactMoveSeconds": 0.3
   },
   "Recovery": {
     "Tackled": { "MinimumDownSeconds": 1.1, "GetUpPlaybackRate": 0.75 },
     "MadeTackle": { "MinimumDownSeconds": 0.2, "GetUpPlaybackRate": 1.5 },
     "MissedTackle": { "MinimumDownSeconds": 0.2, "GetUpPlaybackRate": 1.5 },
     "LostBlock": { "MinimumDownSeconds": 0.85, "GetUpPlaybackRate": 0.9 },
-    "LostPassRush": { "MinimumDownSeconds": 0.85, "GetUpPlaybackRate": 0.9 }
+    "LostPassRush": { "MinimumDownSeconds": 0.85, "GetUpPlaybackRate": 0.9 },
+    "PostPlayCollision": { "MinimumDownSeconds": 0.5, "GetUpPlaybackRate": 1.5 }
   },
   "BallBehavior": {
     "MaximumCatchAttempts": 3,
@@ -170,17 +172,43 @@
     "ReleasedReengageSeconds": 0.3,
     "TackleRetrySeconds": 0.5
   },
+  "PostPlayExit": {
+    "StallSeconds": 0.8,
+    "MinimumProgress": 1.0,
+    "ContactMargin": 1.5,
+    "YieldDownSeconds": 0.5
+  },
   "Kickoff": {
     "WindupSeconds": 0.36,
     "FlightSeconds": 2.2,
-    "CatchRadius": 8.0,
+    "CatchRadius": 6.0,
+    "BounceCatchRadius": 3.5,
     "ArcHeight": 24.0,
     "SpiralFrameSeconds": 0.06,
     "LooseBallTimeoutSeconds": 8.0,
+    "LandingSpreadX": 18,
+    "AimLaneOffset": 55,
+    "MinimumTargetYards": 55,
+    "MaximumTargetYards": 65,
+    "MinimumShortTargetYards": 40,
+    "MaximumShortTargetYards": 48,
+    "ShortKickChancePercent": 35,
+    "TouchbackReturnThreshold": 8,
+    "TouchbackChancePercent": 60,
+    "TouchbackOvershootYards": 5,
+    "LandingSpreadY": 14,
+    "LandingMarkerStartSize": 32.0,
+    "LandingMarkerEndSize": 8.0,
+    "BounceSpreadX": 18,
+    "BounceSpreadY": 16,
+    "BounceArcHeight": 12.0,
+    "BounceCount": 4,
+    "BounceDecay": 0.8,
     "BounceFrameSeconds": [0.05, 0.05, 0.06, 0.06, 0.07, 0.08, 0.10, 0.13]
   },
   "PlayerRatings": {
     "DefaultRating": 5,
+    "DefaultReturnRating": 1,
     "CoverageBlockShedding": { "Base": 4, "Step": 1, "Modulo": 5 },
     "CoverageStrength": { "Base": 4, "Step": 2, "Modulo": 5 },
     "CoverageStripBall": { "Base": 3, "Step": 1, "Modulo": 4 },

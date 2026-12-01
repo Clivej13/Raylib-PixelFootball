@@ -3,6 +3,8 @@ using RaylibPixelFootball.TwoD;
 
 namespace RaylibPixelFootball.Game;
 
+internal enum PlayerPlayState { Running, Blocking, Recovering, Carrying, Downed }
+
 internal sealed class PlayerEntity
 {
     private readonly PlayerSpriteAssets _assets;
@@ -30,9 +32,16 @@ internal sealed class PlayerEntity
     public string AnimationName => _animation.ToString();
     public PlayerAnimationKind Animation => _animation;
     public bool HasBall { get; private set; }
+    public PlayerPlayState PlayState { get; private set; } = PlayerPlayState.Running;
     public bool IsDowned { get; private set; }
     public bool BlocksMovement => !IsDowned
         && _animation is not (PlayerAnimationKind.Tackle or PlayerAnimationKind.BlockLoss);
+    public bool CanRecoverBall => (PlayState is PlayerPlayState.Running
+        or PlayerPlayState.Recovering or PlayerPlayState.Blocking)
+        && !IsDowned && !HasBall
+        && _animation is not (PlayerAnimationKind.Engage
+            or PlayerAnimationKind.Tackle
+            or PlayerAnimationKind.Tackled or PlayerAnimationKind.LyingDown);
     public float KnockdownRemaining => _knockdownRemaining;
     public float RecoveryRemaining => _recoveryRemaining;
     public float MomentumRetention => _recoveryRemaining > 0f ? _momentumRetention : 1f;
@@ -62,6 +71,7 @@ internal sealed class PlayerEntity
         DirectionIndex = directionIndex;
         _animation = _baseAnimation;
         HasBall = false;
+        PlayState = PlayerPlayState.Running;
         IsDowned = false;
         _knockdownRemaining = 0f;
         _pendingTackleRecovery = false;
@@ -69,6 +79,23 @@ internal sealed class PlayerEntity
         _recoveryRemaining = 0f;
         _momentumRetention = 1f;
         _playback.Play(directionIndex, loop: true, restart: true);
+    }
+
+    public void StandIdle()
+    {
+        if (IsDowned) return;
+        PlayState = PlayerPlayState.Running;
+        _animation = PlayerAnimationKind.Idle;
+        _playback.Play(DirectionIndex, loop: true, restart: true);
+    }
+
+    public void FaceIdle(int directionIndex)
+    {
+        PlayerSpriteAssets.Layout.SourceRectangle(directionIndex, 0);
+        if (IsDowned || _animation == PlayerAnimationKind.Idle
+            && DirectionIndex == directionIndex) return;
+        DirectionIndex = directionIndex;
+        StandIdle();
     }
 
     public void StartAction(PlayerAnimationKind action, bool interrupt = false)
@@ -86,8 +113,18 @@ internal sealed class PlayerEntity
     public void SetBallCarrier(bool carrying)
     {
         HasBall = carrying;
+        if (carrying) PlayState = PlayerPlayState.Carrying;
+        else if (PlayState == PlayerPlayState.Carrying) PlayState = PlayerPlayState.Running;
         if (_animation is PlayerAnimationKind.Run or PlayerAnimationKind.RunWithBall)
             SetLoop(carrying ? PlayerAnimationKind.RunWithBall : PlayerAnimationKind.Run);
+    }
+
+    public void SetPlayState(PlayerPlayState state)
+    {
+        if (state is PlayerPlayState.Carrying or PlayerPlayState.Downed)
+            throw new ArgumentOutOfRangeException(nameof(state));
+        if (IsDowned || HasBall) return;
+        PlayState = state;
     }
 
     public void KnockDown(DownEvent cause, float recoverySeconds,
@@ -99,6 +136,7 @@ internal sealed class PlayerEntity
             throw new ArgumentOutOfRangeException(nameof(fallAnimation));
         RecoveryPlan plan = RecoveryAnimations.For(cause);
         IsDowned = true;
+        PlayState = PlayerPlayState.Downed;
         _downEvent = cause;
         _pendingTackleRecovery = false;
         _knockdownRemaining = Math.Max(recoverySeconds, plan.MinimumDownSeconds);
@@ -131,14 +169,47 @@ internal sealed class PlayerEntity
             new Vector2(272f, fieldBottom - DisplaySize / 2f));
     }
 
-    public void BeginEngage()
+    // Scripted pregame routes have their own clear lanes and use simulation time.
+    public void MoveWarmupTo(Vector2 destination, float deltaTime)
     {
+        if (!float.IsFinite(deltaTime) || deltaTime < 0f)
+            throw new ArgumentOutOfRangeException(nameof(deltaTime));
+        if (!float.IsFinite(destination.X) || !float.IsFinite(destination.Y))
+            throw new ArgumentOutOfRangeException(nameof(destination));
+        Vector2 offset = destination - Position;
+        bool moving = offset.LengthSquared() > 0.0001f;
+        if (moving)
+        {
+            DirectionIndex = DirectionFromMovement(offset);
+            Position = destination;
+        }
+        if (IsAction)
+            AdvanceActionPlayback(deltaTime,
+                moving ? PlayerAnimationKind.Run : PlayerAnimationKind.Idle);
+        else
+        {
+            SetLoop(moving ? PlayerAnimationKind.Run : PlayerAnimationKind.Idle);
+            _playback.Play(DirectionIndex, loop: true, preservePhase: true);
+            _playback.Update(deltaTime);
+        }
+    }
+
+    public void BeginEngage(Vector2? opponentPosition = null)
+    {
+        SetPlayState(PlayerPlayState.Blocking);
+        if (opponentPosition is { } target)
+        {
+            Vector2 towardOpponent = target - Position;
+            if (towardOpponent.LengthSquared() > 0.001f)
+                DirectionIndex = DirectionFromMovement(towardOpponent);
+        }
         _animation = PlayerAnimationKind.Engage;
         _playback.Play(DirectionIndex, loop: true, restart: true);
     }
 
     public void EndEngage()
     {
+        SetPlayState(PlayerPlayState.Running);
         if (_animation == PlayerAnimationKind.Engage)
             SetLoop(_baseAnimation);
     }
@@ -257,6 +328,7 @@ internal sealed class PlayerEntity
         if (!IsDowned)
             _knockdownRemaining = RecoveryAnimations.For(cause).MinimumDownSeconds;
         IsDowned = true;
+        PlayState = PlayerPlayState.Downed;
         _downEvent = cause;
         _animation = PlayerAnimationKind.LyingDown;
         _playback.Play(DirectionIndex, loop: true, restart: true);
@@ -295,6 +367,7 @@ internal sealed class PlayerEntity
         if (_playback.IsComplete)
         {
             IsDowned = false;
+            PlayState = PlayerPlayState.Running;
             SetLoop(_baseAnimation);
             return;
         }
@@ -303,10 +376,12 @@ internal sealed class PlayerEntity
 
     public void WalkToSideline(Vector2 destination, float deltaTime,
         float fieldTop, float fieldBottom,
-        IReadOnlyList<PlayerEntity> fieldPlayers)
+        IReadOnlyList<PlayerEntity> fieldPlayers, float speedMultiplier = 1f)
     {
         if (!float.IsFinite(deltaTime) || deltaTime < 0f)
             throw new ArgumentOutOfRangeException(nameof(deltaTime));
+        if (!float.IsFinite(speedMultiplier) || speedMultiplier <= 0f)
+            throw new ArgumentOutOfRangeException(nameof(speedMultiplier));
         while (deltaTime > 0f)
         {
             float step = Math.Min(deltaTime, 0.05f);
@@ -321,7 +396,16 @@ internal sealed class PlayerEntity
                 AdvanceActionPlayback(step, _baseAnimation);
                 continue;
             }
-            Vector2 offset = destination - Position;
+            Vector2[] obstacles = fieldPlayers
+                .Where(player => !ReferenceEquals(player, this) && player.BlocksMovement)
+                .Select(player => player.Position).ToArray();
+            // Players placed on top of one another by tackle contact need room
+            // to fan out before ordinary collision avoidance can work.
+            bool alreadyOverlapping = !PlayerCollision.Clear(Position, obstacles);
+            Vector2 waypoint = alreadyOverlapping ? destination
+                : PlayerSteering.AroundPlayers(Position, destination,
+                    obstacles, Team == TeamId.Home ? 1f : -1f);
+            Vector2 offset = waypoint - Position;
             if (offset.LengthSquared() < 0.01f)
             {
                 SetLoop(PlayerAnimationKind.Idle);
@@ -331,21 +415,22 @@ internal sealed class PlayerEntity
             Vector2 movement = Vector2.Normalize(offset);
             DirectionIndex = DirectionFromMovement(movement);
             Vector2 displacement = movement * Math.Min(offset.Length(),
-                TopSpeedWorldUnitsPerSecond * 0.7f * step);
-            Vector2[] obstacles = fieldPlayers
-                .Where(player => !ReferenceEquals(player, this) && player.BlocksMovement)
-                .Select(player => player.Position).ToArray();
+                TopSpeedWorldUnitsPerSecond * 0.7f * speedMultiplier * step);
+            Vector2 minimum = new(0f, fieldTop - DisplaySize);
+            Vector2 maximum = new(320f, fieldBottom + DisplaySize);
             Position = PlayerCollision.Move(Position, displacement, obstacles,
-                new Vector2(0f, fieldTop - DisplaySize),
-                new Vector2(320f, fieldBottom + DisplaySize));
+                minimum, maximum);
             SetLoop(PlayerAnimationKind.Run);
             _playback.Play(DirectionIndex, loop: true, preservePhase: true);
             _playback.Update(step);
         }
     }
 
-    public void Draw() =>
-        _assets.Draw(_animation, Team, DirectionIndex, _playback.FrameIndex, Position, DisplaySize);
+    public void Draw() => DrawAt(Position, DisplaySize);
+
+    public void DrawAt(Vector2 position, int displaySize) =>
+        _assets.Draw(_animation, Team, DirectionIndex, _playback.FrameIndex,
+            position, displaySize);
 
     private PlayerAnimationKind MovementAnimation => HasBall
         ? PlayerAnimationKind.RunWithBall : PlayerAnimationKind.Run;

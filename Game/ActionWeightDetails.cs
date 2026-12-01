@@ -7,6 +7,7 @@ internal sealed class RecoveryWeights
     public required RecoveryTimingFile MissedTackle { get; init; }
     public required RecoveryTimingFile LostBlock { get; init; }
     public required RecoveryTimingFile LostPassRush { get; init; }
+    public required RecoveryTimingFile PostPlayCollision { get; init; }
 
     public RecoveryTimingFile For(DownEvent cause) => cause switch
     {
@@ -15,6 +16,7 @@ internal sealed class RecoveryWeights
         DownEvent.MissedTackle => MissedTackle,
         DownEvent.LostBlock => LostBlock,
         DownEvent.LostPassRush => LostPassRush,
+        DownEvent.PostPlayCollision => PostPlayCollision,
         _ => throw new ArgumentOutOfRangeException(nameof(cause))
     };
 
@@ -81,14 +83,50 @@ internal sealed class EngagementTimingWeights
     }
 }
 
+internal sealed class PostPlayExitWeights
+{
+    public required float StallSeconds { get; init; }
+    public required float MinimumProgress { get; init; }
+    public required float ContactMargin { get; init; }
+    public required float YieldDownSeconds { get; init; }
+
+    public void Validate()
+    {
+        if (!float.IsFinite(StallSeconds) || StallSeconds <= 0f
+            || !float.IsFinite(MinimumProgress) || MinimumProgress <= 0f
+            || !float.IsFinite(ContactMargin) || ContactMargin < 0f
+            || !float.IsFinite(YieldDownSeconds) || YieldDownSeconds < 0f)
+            throw new InvalidDataException("Invalid post-play exit weights.");
+    }
+}
+
 internal sealed class KickoffWeights
 {
     public required float WindupSeconds { get; init; }
     public required float FlightSeconds { get; init; }
     public required float CatchRadius { get; init; }
+    public required float BounceCatchRadius { get; init; }
     public required float ArcHeight { get; init; }
     public required float SpiralFrameSeconds { get; init; }
     public required float LooseBallTimeoutSeconds { get; init; }
+    public required int LandingSpreadX { get; init; }
+    public required int AimLaneOffset { get; init; }
+    public required int MinimumTargetYards { get; init; }
+    public required int MaximumTargetYards { get; init; }
+    public required int MinimumShortTargetYards { get; init; }
+    public required int MaximumShortTargetYards { get; init; }
+    public required int ShortKickChancePercent { get; init; }
+    public required int TouchbackReturnThreshold { get; init; }
+    public required int TouchbackChancePercent { get; init; }
+    public required int TouchbackOvershootYards { get; init; }
+    public required int LandingSpreadY { get; init; }
+    public required float LandingMarkerStartSize { get; init; }
+    public required float LandingMarkerEndSize { get; init; }
+    public required int BounceSpreadX { get; init; }
+    public required int BounceSpreadY { get; init; }
+    public required float BounceArcHeight { get; init; }
+    public required int BounceCount { get; init; }
+    public required float BounceDecay { get; init; }
     public required float[] BounceFrameSeconds { get; init; }
 
     public void Validate()
@@ -96,9 +134,28 @@ internal sealed class KickoffWeights
         if (!float.IsFinite(WindupSeconds) || WindupSeconds <= 0f
             || !float.IsFinite(FlightSeconds) || FlightSeconds <= 0f
             || !float.IsFinite(CatchRadius) || CatchRadius <= 0f
+            || !float.IsFinite(BounceCatchRadius) || BounceCatchRadius <= 0f
+            || BounceCatchRadius > CatchRadius
             || !float.IsFinite(ArcHeight) || ArcHeight < 0f
             || !float.IsFinite(SpiralFrameSeconds) || SpiralFrameSeconds <= 0f
             || !float.IsFinite(LooseBallTimeoutSeconds) || LooseBallTimeoutSeconds <= 0f
+            || LandingSpreadX < 0 || AimLaneOffset <= LandingSpreadX
+            || MinimumTargetYards <= 0 || MaximumTargetYards < MinimumTargetYards
+            || MinimumShortTargetYards <= 0
+            || MaximumShortTargetYards < MinimumShortTargetYards
+            || MaximumShortTargetYards >= MinimumTargetYards
+            || ShortKickChancePercent is < 0 or > 100
+            || TouchbackReturnThreshold is < 1 or > 10
+            || TouchbackChancePercent is < 0 or > 100
+            || TouchbackOvershootYards <= 0
+            || LandingSpreadY < 0
+            || !float.IsFinite(LandingMarkerStartSize) || LandingMarkerStartSize <= 0f
+            || !float.IsFinite(LandingMarkerEndSize) || LandingMarkerEndSize <= 0f
+            || LandingMarkerEndSize > LandingMarkerStartSize
+            || BounceSpreadX < 0 || BounceSpreadY < 0
+            || !float.IsFinite(BounceArcHeight) || BounceArcHeight < 0f
+            || BounceCount < 1 || !float.IsFinite(BounceDecay)
+            || BounceDecay is <= 0f or > 1f
             || BounceFrameSeconds.Length != 8
             || BounceFrameSeconds.Any(value => !float.IsFinite(value) || value <= 0f))
             throw new InvalidDataException("Invalid Kickoff weights.");
@@ -108,6 +165,7 @@ internal sealed class KickoffWeights
 internal sealed class PlayerRatingWeights
 {
     public required int DefaultRating { get; init; }
+    public required int DefaultReturnRating { get; init; }
     public required RatingPattern CoverageBlockShedding { get; init; }
     public required RatingPattern CoverageStrength { get; init; }
     public required RatingPattern CoverageStripBall { get; init; }
@@ -118,7 +176,7 @@ internal sealed class PlayerRatingWeights
 
     public void Validate()
     {
-        if (DefaultRating is < 1 or > 10)
+        if (DefaultRating is < 1 or > 10 || DefaultReturnRating is < 1 or > 10)
             throw new InvalidDataException("Invalid default player rating.");
         foreach (RatingPattern pattern in new[] { CoverageBlockShedding,
             CoverageStrength, CoverageStripBall, ReturnBlocking, ReturnStrength,

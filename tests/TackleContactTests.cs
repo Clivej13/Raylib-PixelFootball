@@ -60,6 +60,28 @@ public sealed class TackleContactTests
         Assert.Equal(PlayerAnimationKind.GetUpFast, missed.Animation);
     }
 
+    [Fact]
+    public void SecondDefenderFinishingTackleIsTheOneMovedOntoCarrier()
+    {
+        PlayerEntity first = NewPlayer(100f, 100f, TeamId.Home);
+        PlayerEntity finisher = NewPlayer(106f, 100f, TeamId.Home);
+        PlayerEntity carrier = NewPlayer(104f, 100f, TeamId.Away);
+        var blocking = new KickoffBlocking([first, finisher],
+            [NewPlayer(160f, 160f, TeamId.Away)]);
+        var gate = new TackleContactGate();
+        gate.Mark(first);
+
+        PlayerEntity? selected = blocking.TakeTacklerAt(carrier.Position,
+            [.. gate.Excluded, first]);
+        Assert.Same(finisher, selected);
+
+        var contact = new TackleContactMovement(selected!, carrier, 0.3f);
+        contact.Update(0.3f, -170f, 350f);
+
+        Assert.Equal(carrier.Position, finisher.Position);
+        Assert.Equal(new Vector2(100f, 100f), first.Position);
+    }
+
     private static PlayerEntity NewPlayer(float x, float y, TeamId team) =>
         new(null!, new PlayerSpawn(new Vector2(x, y), 0, 0f, team),
             PlayerAnimationKind.Run);

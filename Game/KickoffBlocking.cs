@@ -6,7 +6,8 @@ namespace RaylibPixelFootball.Game;
 internal sealed class KickoffBlocking
 {
     private readonly CoverageAgent[] _coverage;
-    private readonly BlockerAgent[] _blockers;
+    private readonly List<BlockerAgent> _blockers;
+    private readonly List<PlayerEntity> _blockerPlayers = [];
     private readonly List<LiveBlock> _active = [];
     private readonly HashSet<(CoverageAgent Coverage, BlockerAgent Blocker)> _finishedPairs = [];
     private readonly ActionResolver _resolver;
@@ -17,6 +18,7 @@ internal sealed class KickoffBlocking
 
     public int ActiveCount => _active.Count;
     public ActionResult? LastResolution { get; private set; }
+    public BlockExchangeOutcome? LastExchange { get; private set; }
     public float LastEngagementSeconds { get; private set; }
     public float LastDisplacementYards { get; private set; }
 
@@ -27,8 +29,16 @@ internal sealed class KickoffBlocking
             throw new ArgumentException("Kickoff blocking needs both teams.");
         _resolver = resolver ?? new ActionResolver();
         _profile = profile ?? ActionProfiles.Blocking;
-        _blockers = blockers.Select(player => new BlockerAgent(player)).ToArray();
-        _coverage = coverage.Select(player => new CoverageAgent(player, blockers)).ToArray();
+        _blockerPlayers.AddRange(blockers);
+        _blockers = blockers.Select(player => new BlockerAgent(player)).ToList();
+        _coverage = coverage.Select(player => new CoverageAgent(player, _blockerPlayers)).ToArray();
+    }
+
+    public void AddBlocker(PlayerEntity player)
+    {
+        if (_blockerPlayers.Contains(player)) return;
+        _blockerPlayers.Add(player);
+        _blockers.Add(new BlockerAgent(player));
     }
 
     public void Reset()
@@ -37,6 +47,7 @@ internal sealed class KickoffBlocking
         foreach (CoverageAgent agent in _coverage) agent.Reset();
         foreach (BlockerAgent agent in _blockers) agent.Reset();
         LastResolution = null;
+        LastExchange = null;
         LastEngagementSeconds = 0f;
         LastDisplacementYards = 0f;
     }
@@ -84,35 +95,50 @@ internal sealed class KickoffBlocking
     public bool HasTacklerAt(Vector2 carrier) => GetTacklerAt(carrier) is not null;
 
     public void Update(float deltaTime, Vector2 carrier, float fieldTop, float fieldBottom,
-        IReadOnlyList<PlayerEntity> fieldPlayers)
+        IReadOnlyList<PlayerEntity> fieldPlayers, PlayerEntity? carrierPlayer = null,
+        bool pursueLooseBall = false, PlayerEntity? controlledPlayer = null)
     {
         if (!float.IsFinite(deltaTime) || deltaTime < 0f)
             throw new ArgumentOutOfRangeException(nameof(deltaTime));
         while (deltaTime > 0f)
         {
             float step = Math.Min(deltaTime, 0.05f);
-            Step(step, carrier, fieldTop, fieldBottom, fieldPlayers);
+            Step(step, carrier, fieldTop, fieldBottom, fieldPlayers, carrierPlayer,
+                pursueLooseBall, controlledPlayer);
             deltaTime -= step;
         }
     }
 
     private void Step(float deltaTime, Vector2 carrier, float fieldTop, float fieldBottom,
-        IReadOnlyList<PlayerEntity> fieldPlayers)
+        IReadOnlyList<PlayerEntity> fieldPlayers, PlayerEntity? carrierPlayer,
+        bool pursueLooseBall, PlayerEntity? controlledPlayer)
     {
+        foreach (LiveBlock live in _active.Where(live => pursueLooseBall
+            || ReferenceEquals(live.Blocker.Player, carrierPlayer)
+            || ReferenceEquals(live.Blocker.Player, controlledPlayer)).ToArray())
+        {
+            live.Coverage.ReleaseEngagement();
+            live.Blocker.ReleaseEngagement();
+            _active.Remove(live);
+        }
         foreach (CoverageAgent agent in _coverage)
-            agent.Update(deltaTime, carrier, null, fieldTop, fieldBottom, fieldPlayers);
+            agent.Update(deltaTime, carrier, null, fieldTop, fieldBottom, fieldPlayers,
+                pursueLooseBall);
 
         var reserved = new HashSet<CoverageAgent>();
         foreach (BlockerAgent blocker in _blockers
+            .Where(agent => !ReferenceEquals(agent.Player, carrierPlayer)
+                && !ReferenceEquals(agent.Player, controlledPlayer))
             .OrderBy(agent => Vector2.DistanceSquared(agent.Position, carrier)))
         {
-            CoverageAgent? threat = _coverage
+            CoverageAgent? threat = pursueLooseBall ? null : _coverage
                 .Where(agent => agent.CanEngage && !reserved.Contains(agent)
                     && !_finishedPairs.Contains((agent, blocker)))
                 .OrderBy(agent => Vector2.DistanceSquared(blocker.Position, agent.Position))
                 .FirstOrDefault();
             if (threat is not null) reserved.Add(threat);
-            blocker.Update(deltaTime, carrier, threat, fieldTop, fieldBottom, fieldPlayers);
+            blocker.Update(deltaTime, carrier, threat, fieldTop, fieldBottom, fieldPlayers,
+                pursueLooseBall);
         }
 
         for (int index = _active.Count - 1; index >= 0; index--)
@@ -135,6 +161,7 @@ internal sealed class KickoffBlocking
             if (live.Contest.LastResult is { } result && !ReferenceEquals(LastResolution, result))
             {
                 LastResolution = result;
+                LastExchange = live.Contest.LastExchange;
                 LastEngagementSeconds = live.Contest.Elapsed;
                 LastDisplacementYards = live.Contest.TotalDisplacementYards;
             }
@@ -148,17 +175,19 @@ internal sealed class KickoffBlocking
             else
             {
                 float recovery = _profile.ConsequenceFor(
-                    outcome == BlockOutcome.CoverageWins
+                    outcome == BlockOutcome.DefenderPancakes
                         ? ActionOutcome.CriticalFailure : ActionOutcome.CriticalSuccess).RecoverySeconds;
-                live.Coverage.FinishEngagement(outcome == BlockOutcome.CoverageWins, recovery);
-                live.Blocker.FinishEngagement(outcome == BlockOutcome.BlockerWins, recovery);
+                live.Coverage.FinishEngagement(outcome == BlockOutcome.DefenderPancakes, recovery);
+                live.Blocker.FinishEngagement(outcome == BlockOutcome.BlockerPancakes, recovery);
             }
             _active.RemoveAt(index);
         }
 
+        if (pursueLooseBall) return;
         foreach (BlockerAgent blocker in _blockers)
         {
-            if (!blocker.CanEngage) continue;
+            if (!blocker.CanEngage || ReferenceEquals(blocker.Player, carrierPlayer)
+                || ReferenceEquals(blocker.Player, controlledPlayer)) continue;
             CoverageAgent? coverage = _coverage
                 .Where(agent => agent.CanEngage
                     && !_finishedPairs.Contains((agent, blocker))
@@ -167,8 +196,8 @@ internal sealed class KickoffBlocking
                 .OrderBy(agent => Vector2.DistanceSquared(agent.Position, blocker.Position))
                 .FirstOrDefault();
             if (coverage is null) continue;
-            coverage.BeginEngagement();
-            blocker.BeginEngagement();
+            coverage.BeginEngagement(blocker.Position);
+            blocker.BeginEngagement(coverage.Position);
             _active.Add(new LiveBlock(coverage, blocker,
                 new BlockContest(
                     blocker.Player.Attributes.Get(PlayerAttribute.Blocking),

@@ -5,7 +5,7 @@ namespace RaylibPixelFootball.Game;
 internal enum BallPossessionState
 {
     InFlight, Deflected, Bobbling, UnsecuredPossession,
-    SecuringPossession, SecuredPossession, LooseBall, DeadBall
+    SecuringPossession, SecuredPossession, LooseBall, DeadBall, Placed
 }
 
 internal enum BallPlayType { Kickoff, Pass }
@@ -37,6 +37,12 @@ internal sealed class BallPossession
         && _catchCooldown <= 0f
         && (State is BallPossessionState.InFlight or BallPossessionState.Deflected
             or BallPossessionState.Bobbling or BallPossessionState.LooseBall);
+
+    public void PlaceForKick(Vector2 position)
+    {
+        BeginFlight(position, BallPlayType.Kickoff);
+        State = BallPossessionState.Placed;
+    }
 
     public void BeginFlight(Vector2 position, BallPlayType playType)
     {
@@ -164,6 +170,13 @@ internal sealed class BallPossession
         Land();
     }
 
+    public void MoveLooseBall(Vector2 position)
+    {
+        if (State != BallPossessionState.LooseBall)
+            throw new InvalidOperationException("Only a loose ball can bounce.");
+        Position = position;
+    }
+
     public void LosePossession(Vector2 position)
     {
         if (!IsCarried) throw new InvalidOperationException("No possession to lose.");
@@ -171,11 +184,15 @@ internal sealed class BallPossession
         Position = position;
         CarrierId = null;
         _stateTimer = 0f;
+        _catchCooldown = 0f;
+        _bobbleWindow = 0f;
+        CatchAttempts = 0;
         LooseOrigin = LooseBallOrigin.Fumble;
     }
 
-    public void MarkDead(BallDeadReason reason)
+    public void MarkDead(BallDeadReason reason, Vector2? position = null)
     {
+        if (position is Vector2 finalPosition) Position = finalPosition;
         State = BallPossessionState.DeadBall;
         DeadReason = reason;
         CarrierId = null;

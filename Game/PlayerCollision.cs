@@ -48,7 +48,10 @@ internal static class PlayerCollision
         {
             Vector2 offset = start - obstacle;
             float c = offset.LengthSquared() - MinimumSeparationSquared;
-            if (c < -0.0001f) return start;
+            // Existing penetration can be introduced by tackle pile placement.
+            // Ignore that footprint until the players separate; otherwise no
+            // direction is possible when several bodies overlap at once.
+            if (c < -0.0001f) continue;
             float b = 2f * Vector2.Dot(offset, travel);
             float discriminant = b * b - 4f * lengthSquared * c;
             if (discriminant <= 0.000001f) continue;

@@ -4,7 +4,7 @@ internal enum PlayerAttribute
 {
     Blocking, BlockShedding, Strength, Catching, Tackling, BreakTackle,
     BallSecurity, StripBall, ThrowAccuracy, Agility, Coverage, RouteRunning,
-    Press, Release, ContestedCatching, PassDefence
+    Press, Release, ContestedCatching, PassDefence, Returning
 }
 
 internal sealed class PlayerAttributes
@@ -15,7 +15,9 @@ internal sealed class PlayerAttributes
     {
         var values = Enum.GetValues<PlayerAttribute>()
             .ToDictionary(attribute => attribute,
-                _ => ActionProfiles.Weights.PlayerRatings.DefaultRating);
+                attribute => attribute == PlayerAttribute.Returning
+                    ? ActionProfiles.Weights.PlayerRatings.DefaultReturnRating
+                    : ActionProfiles.Weights.PlayerRatings.DefaultRating);
         if (ratings is not null)
             foreach (var (attribute, rating) in ratings)
             {

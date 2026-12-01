@@ -26,7 +26,7 @@ public sealed class BlockOutcomeTests
     }
 
     [Fact]
-    public void ExpiredBlockTriggersRushWinAndCannotRestartWithSamePair()
+    public void ExpiredBlockReleasesBothPlayersAndCannotRestartWithSamePair()
     {
         var dice = new ScriptedActionRandom(Enumerable.Repeat(5, 40).ToArray());
         (KickoffBlocking blocking, PlayerEntity defender, PlayerEntity blocker,
@@ -34,14 +34,66 @@ public sealed class BlockOutcomeTests
         for (int i = 0; i < 27; i++)
             blocking.Update(0.05f, carrier, -170f, 350f, field);
         Assert.Equal(0, blocking.ActiveCount);
-        Assert.Equal(PlayerAnimationKind.BullRush, defender.Animation);
-        Assert.Equal(PlayerAnimationKind.Tackled, blocker.Animation);
-        Assert.True(blocker.IsDowned);
+        Assert.False(defender.IsDowned);
+        Assert.False(blocker.IsDowned);
+        Assert.NotEqual(PlayerAnimationKind.Engage, defender.Animation);
+        Assert.NotEqual(PlayerAnimationKind.Engage, blocker.Animation);
         int calls = dice.Calls;
         for (int i = 0; i < 80; i++)
             blocking.Update(0.05f, carrier, -170f, 350f, field);
         Assert.Equal(0, blocking.ActiveCount);
         Assert.Equal(calls, dice.Calls);
+    }
+
+    [Theory]
+    [InlineData(1, 10, (int)BlockExchangeOutcome.DefenderPancakes, (int)BlockOutcome.DefenderPancakes, 0)]
+    [InlineData(3, 8, (int)BlockExchangeOutcome.DefenderGainsGround, (int)BlockOutcome.Active, -1)]
+    [InlineData(8, 3, (int)BlockExchangeOutcome.BlockerGainsGround, (int)BlockOutcome.Active, 1)]
+    [InlineData(10, 1, (int)BlockExchangeOutcome.BlockerPancakes, (int)BlockOutcome.BlockerPancakes, 0)]
+    public void ResolutionDistinguishesGroundGainsFromPancakes(
+        int blockerRoll, int defenderRoll, int exchange,
+        int ending, int displacementSign)
+    {
+        var contest = new BlockContest(5, 5, 5, 5,
+            new ActionResolver(new ScriptedActionRandom(blockerRoll, defenderRoll)));
+        BlockOutcome actual = contest.Update(0.5f,
+            new Vector2(0f, 8f), Vector2.Zero, new Vector2(0f, -20f));
+        Assert.Equal(exchange, (int)contest.LastExchange!.Value);
+        Assert.Equal(ending, (int)actual);
+        Assert.Equal(displacementSign, Math.Sign(contest.TotalDisplacementYards));
+        Assert.Equal(1, contest.ResolutionCount);
+    }
+
+    [Theory]
+    [InlineData(100f, 108f, 100f, 100f)]
+    [InlineData(104f, 106f, 100f, 100f)]
+    public void BlockingPlayersFaceEachOtherThroughoutEngagement(
+        float defenderX, float defenderY, float blockerX, float blockerY)
+    {
+        var defender = new PlayerEntity(null!,
+            new PlayerSpawn(new Vector2(defenderX, defenderY), 2, 0f, TeamId.Home));
+        var blocker = new PlayerEntity(null!,
+            new PlayerSpawn(new Vector2(blockerX, blockerY), 6, 0f, TeamId.Away));
+        PlayerEntity[] field = [defender, blocker];
+        var blocking = new KickoffBlocking([defender], [blocker],
+            new ActionResolver(new ScriptedActionRandom(5, 5)));
+        Vector2 carrier = new(100f, 80f);
+
+        blocking.Update(0.05f, carrier, -170f, 350f, field);
+        Assert.Equal(1, blocking.ActiveCount);
+        Assert.Equal(PlayerAnimationKind.Engage, defender.Animation);
+        Assert.Equal(PlayerAnimationKind.Engage, blocker.Animation);
+        Assert.Equal(PlayerEntity.DirectionFromMovement(blocker.Position - defender.Position),
+            defender.DirectionIndex);
+        Assert.Equal(PlayerEntity.DirectionFromMovement(defender.Position - blocker.Position),
+            blocker.DirectionIndex);
+
+        blocking.Update(0.2f, carrier, -170f, 350f, field);
+        Assert.Equal(1, blocking.ActiveCount);
+        Assert.Equal(PlayerEntity.DirectionFromMovement(blocker.Position - defender.Position),
+            defender.DirectionIndex);
+        Assert.Equal(PlayerEntity.DirectionFromMovement(defender.Position - blocker.Position),
+            blocker.DirectionIndex);
     }
 
     [Fact]

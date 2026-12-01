@@ -6,7 +6,8 @@ internal enum DownEvent
     MadeTackle,
     MissedTackle,
     LostBlock,
-    LostPassRush
+    LostPassRush,
+    PostPlayCollision
 }
 
 internal readonly record struct RecoveryPlan(
@@ -19,7 +20,8 @@ internal static class RecoveryAnimations
         PlayerAnimationKind animation = cause switch
         {
             DownEvent.Tackled => PlayerAnimationKind.GetUpHurt,
-            DownEvent.MadeTackle or DownEvent.MissedTackle => PlayerAnimationKind.GetUpFast,
+            DownEvent.MadeTackle or DownEvent.MissedTackle
+                or DownEvent.PostPlayCollision => PlayerAnimationKind.GetUpFast,
             DownEvent.LostBlock or DownEvent.LostPassRush => PlayerAnimationKind.GetUpSlow,
             _ => throw new ArgumentOutOfRangeException(nameof(cause))
         };

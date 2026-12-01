@@ -88,6 +88,26 @@ public sealed class BallPossessionTests
     }
 
     [Fact]
+    public void FumbleStartsAFreshBoundedRecoveryWindow()
+    {
+        var ball = new BallPossession();
+        ball.BeginFlight(Spot, BallPlayType.Kickoff);
+        ball.ApplyCatch(Result(ActionOutcome.CriticalSuccess),
+            ActionProfiles.Catching.ConsequenceFor(ActionOutcome.CriticalSuccess),
+            16, Spot);
+        Assert.Equal(1, ball.CatchAttempts);
+
+        ball.LosePossession(Spot);
+        Assert.Equal(0, ball.CatchAttempts);
+        Assert.True(ball.CanAttemptCatch);
+        ball.ApplyCatch(Result(ActionOutcome.CriticalSuccess),
+            ActionProfiles.Catching.ConsequenceFor(ActionOutcome.CriticalSuccess),
+            17, Spot);
+        Assert.Equal(17, ball.CarrierId);
+        Assert.Equal(1, ball.CatchAttempts);
+    }
+
+    [Fact]
     public void CatchQualitySetsRecoveryAndMomentum()
     {
         var ball = new BallPossession();

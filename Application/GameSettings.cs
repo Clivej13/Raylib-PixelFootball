@@ -11,6 +11,7 @@ public sealed class PixelGameConfig
     public int LogicalHeight { get; set; } = 720;
     public bool DrawGameplayDebug { get; set; }
     public float ScrollEdgeBuffer { get; set; } = 40f;
+    public float ScrollScoringLead { get; set; } = 65f;
     public string HomeKitColor { get; set; } = "Blue";
     public string AwayKitColor { get; set; } = "Red";
 }

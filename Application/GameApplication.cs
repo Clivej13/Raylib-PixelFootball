@@ -9,8 +9,6 @@ using RaylibPixelFootball.TwoD;
 
 namespace RaylibPixelFootball.Application;
 
-internal enum GameState { MainMenu, Pregame, Playing, Paused }
-
 public sealed class GameApplication
 {
     private readonly GameConfig _window;
@@ -24,8 +22,10 @@ public sealed class GameApplication
     private readonly MenuManager _pauseMenu;
     private readonly FieldScene _field;
     private readonly PregameSequence _pregame = new();
+    private readonly PlaySelection _playSelection = new();
+    private readonly CoinFlip _coinFlip = new();
+    private readonly GameFlow _flow = new();
     private PixelViewport? _viewport;
-    private GameState _state = GameState.MainMenu;
     private bool _exitRequested;
 
     public GameApplication(GameConfig window, PixelGameConfig gameConfig,
@@ -33,7 +33,7 @@ public sealed class GameApplication
     {
         _window = window;
         _gameConfig = gameConfig;
-        _field = new FieldScene(gameConfig.ScrollEdgeBuffer);
+        _field = new FieldScene(gameConfig.ScrollEdgeBuffer, gameConfig.ScrollScoringLead);
         _settings = settings;
         _log = log;
         _input = new InputController(inputConfig);
@@ -88,6 +88,15 @@ public sealed class GameApplication
             _field.AttachSprites(sprites);
             using var ballSprites = new BallSpriteAssets();
             _field.AttachBall(ballSprites);
+            using var playerMarkers = new PlayerMarkerAssets();
+            _field.AttachMarkers(playerMarkers);
+            using var refereeSprites = new RefereeSpriteAssets();
+            _field.AttachReferees(refereeSprites);
+            using var coachSprites = new CoachSpriteAssets(
+                _gameConfig.HomeKitColor, _gameConfig.AwayKitColor);
+            _field.AttachCoaches(coachSprites);
+            using var playSelectionArtwork = new PlaySelectionArtwork();
+            using var coinFlipArtwork = new CoinFlipArtwork();
             _log.Write("INFO", $"Loaded {PlayerSpriteAssets.Definitions.Length} player sheets and the ball animation sheet");
             while (!_exitRequested && !Raylib.WindowShouldClose())
             {
@@ -97,17 +106,45 @@ public sealed class GameApplication
                 Raylib.ClearBackground(Color.Black);
                 viewport.Draw(() =>
                 {
-                    if (_state == GameState.MainMenu) artwork.DrawMenuBackground();
-                    else if (_state == GameState.Pregame) artwork.DrawPregame(_pregame);
+                    if (_flow.State == GameState.CoinFlip)
+                    {
+                        artwork.DrawGameplayField();
+                        _field.DrawCoinCaptains();
+                        coinFlipArtwork.Draw(_coinFlip);
+                    }
+                    else if (_flow.State == GameState.MainMenu
+                        || _flow.IsKickoffSelection)
+                        artwork.DrawMenuBackground();
+                    else if (_flow.State == GameState.Pregame)
+                    {
+                        artwork.DrawPregame(_pregame);
+                        if ((_pregame.Stage == PregameStage.FieldZoom
+                                && _pregame.StageProgress > 0.15f)
+                            || _pregame.Stage is PregameStage.Warmups
+                                or PregameStage.FieldClear)
+                            _field.DrawWarmups(_pregame.PortraitZoom);
+                        else if (_pregame.Stage is PregameStage.CaptainGather
+                            or PregameStage.CaptainWalk or PregameStage.CoinZoom)
+                        {
+                            float zoom = _pregame.PortraitZoom;
+                            _field.DrawPregameCaptains(zoom);
+                        }
+                    }
+                    else if (_flow.IsKickoffLineup) _field.DrawLineup();
                     else _field.Draw();
-                }, _state is GameState.Playing or GameState.Paused ? _field.CameraTop : 0f);
-                if (_state is GameState.MainMenu or GameState.Paused)
+                }, _flow.UsesGameplayCamera ? _field.CameraTop : 0f,
+                    _flow.UsesGameplayCamera ? _field.CameraViewHeight : 180f);
+                if (_flow.IsKickoffSelection)
+                    playSelectionArtwork.Draw(_playSelection);
+                if (_flow.State == GameState.CoinFlip)
+                    DrawCoinFlip();
+                if (_flow.State is GameState.MainMenu or GameState.Paused)
                 {
                     Raylib.DrawRectangle(0, 0, Raylib.GetScreenWidth(), Raylib.GetScreenHeight(),
                         new Color(5, 13, 23, 215));
-                    (_state == GameState.Paused ? _pauseMenu : _mainMenu).Draw();
+                    (_flow.State == GameState.Paused ? _pauseMenu : _mainMenu).Draw();
                 }
-                if (_state == GameState.Playing)
+                if (_flow.IsKickoffLive)
                     DrawKickoffStatus();
                 if (_gameConfig.DrawGameplayDebug)
                     DrawDebug(viewport);
@@ -116,7 +153,7 @@ public sealed class GameApplication
         }
         catch (Exception exception)
         {
-            _log.Write("FATAL", $"Game loop failed; state={_state}; menu={ActiveMenuName}", exception);
+            _log.Write("FATAL", $"Game loop failed; state={_flow.State}; phase={_flow.Phase}/{_flow.Kickoff}; menu={ActiveMenuName}", exception);
             throw;
         }
         finally
@@ -126,15 +163,17 @@ public sealed class GameApplication
         }
     }
 
-    private string ActiveMenuName => _state == GameState.Paused
-        ? _pauseMenu.CurrentMenuName : _mainMenu.CurrentMenuName;
+    private string ActiveMenuName => _flow.IsKickoffSelection ? "PlaySelect"
+        : _flow.State == GameState.CoinFlip ? "CoinFlip"
+        : _flow.State == GameState.Paused
+            ? _pauseMenu.CurrentMenuName : _mainMenu.CurrentMenuName;
 
     private void Update(float deltaTime)
     {
         if (!_input.IsRebinding && _input.WasPressed("ToggleDebug"))
             SetDebug(!_gameConfig.DrawGameplayDebug);
 
-        switch (_state)
+        switch (_flow.State)
         {
             case GameState.MainMenu:
                 HandleMenu(_mainMenu.Update());
@@ -143,31 +182,117 @@ public sealed class GameApplication
                 if (_input.WasPressed("MenuBack"))
                 {
                     _mainMenu.ReturnToStartMenu();
-                    ChangeState(GameState.MainMenu);
+                    Transition(_flow.ReturnToMenu);
                 }
                 else if (_input.WasPressed("MenuConfirm") || _input.WasPressed("Throw"))
                 {
                     _pregame.Skip();
-                    ChangeState(GameState.Playing);
+                    _field.SkipPregameToCoin();
+                    _coinFlip.Reset();
+                    Transition(_flow.BeginCoinFlip);
                 }
                 else
                 {
-                    _pregame.Update(deltaTime);
-                    if (_pregame.IsComplete) ChangeState(GameState.Playing);
+                    _field.UpdatePregameOfficials(deltaTime);
+                    if (_pregame.Stage is PregameStage.Skyline
+                        or PregameStage.Stadium or PregameStage.FieldZoom
+                        or PregameStage.Warmups)
+                        _field.UpdateWarmups(deltaTime);
+                    if (_pregame.Stage == PregameStage.FieldClear)
+                    {
+                        _field.BeginFieldClear();
+                        _field.UpdateFieldClear(deltaTime);
+                    }
+                    else if (_pregame.Stage == PregameStage.CaptainGather)
+                        _field.UpdateCaptainGather(deltaTime);
+                    else if (_pregame.Stage == PregameStage.CaptainWalk)
+                        _field.UpdateCaptainEntrance(deltaTime);
+                    _pregame.Update(deltaTime, _field.PregameFieldClearComplete,
+                        _field.CaptainsGathered, _field.CaptainsArrived);
+                    if (_pregame.IsComplete)
+                    {
+                        _coinFlip.Reset();
+                        Transition(_flow.BeginCoinFlip);
+                    }
                 }
                 break;
-            case GameState.Playing:
-                if (_input.WasPressed("Pause"))
+            case GameState.CoinFlip:
+                _field.UpdatePregameOfficials(deltaTime);
+                _coinFlip.Update(deltaTime);
+                if (_input.WasPressed("MenuBack"))
                 {
-                    _pauseMenu.ReturnToStartMenu();
-                    ChangeState(GameState.Paused);
+                    _mainMenu.ReturnToStartMenu();
+                    Transition(_flow.ReturnToMenu);
                 }
-                else
-                    _field.Update(_input, deltaTime);
+                else if (_coinFlip.Result is null)
+                {
+                    if (_input.WasPressed("MenuLeft"))
+                        _coinFlip.Choose(CoinSide.Heads);
+                    else if (_input.WasPressed("MenuRight"))
+                        _coinFlip.Choose(CoinSide.Tails);
+                    if (_input.WasPressed("MenuConfirm"))
+                    {
+                        _coinFlip.Flip();
+                        _field.BeginCoinToss();
+                    }
+                }
+                else if (_coinFlip.ReadyToContinue
+                    && _input.WasPressed("MenuConfirm"))
+                {
+                    _playSelection.Reset();
+                    Transition(_flow.BeginKickoff);
+                }
+                break;
+            case GameState.Game:
+                if (_flow.IsKickoffSelection)
+                {
+                    if (_input.WasPressed("MenuBack"))
+                    {
+                        _mainMenu.ReturnToStartMenu();
+                        Transition(_flow.ReturnToMenu);
+                    }
+                    else
+                    {
+                        if (_input.WasPressed("MenuLeft")) _playSelection.Move(-1, 0);
+                        else if (_input.WasPressed("MenuRight")) _playSelection.Move(1, 0);
+                        if (_input.WasPressed("MenuUp")) _playSelection.Move(0, -1);
+                        else if (_input.WasPressed("MenuDown")) _playSelection.Move(0, 1);
+                        if (_input.WasPressed("MenuConfirm") && _playSelection.CanStart)
+                        {
+                            _field.BeginLineup(_playSelection.Selected.Play!);
+                            Transition(_flow.StartKickoffLineup);
+                        }
+                    }
+                }
+                else if (_flow.IsKickoffLineup)
+                {
+                    _field.UpdateLineup(deltaTime);
+                    if (_field.LineupArrived)
+                    {
+                        _field.Reset(_playSelection.Selected.Play!);
+                        Transition(_flow.StartKickoffPlay);
+                    }
+                }
+                else if (_flow.IsKickoffLive)
+                {
+                    if (_input.WasPressed("Pause"))
+                    {
+                        _pauseMenu.ReturnToStartMenu();
+                        Transition(_flow.Pause);
+                    }
+                    else if (_field.IsKickoffDead && _field.PostPlayFieldClearComplete
+                        && _input.WasPressed("Kick"))
+                    {
+                        _playSelection.Reset();
+                        Transition(_flow.ReplayKickoff);
+                    }
+                    else
+                        _field.Update(_input, deltaTime);
+                }
                 break;
             case GameState.Paused:
                 if (_pauseMenu.CurrentMenuName == "Pause" && _input.WasPressed("Pause"))
-                    ChangeState(GameState.Playing);
+                    Transition(_flow.Resume);
                 else
                     HandleMenu(_pauseMenu.Update());
                 break;
@@ -181,16 +306,17 @@ public sealed class GameApplication
         switch (action.Function)
         {
             case "StartGame":
-                _field.Reset();
+                _field.BeginWarmups();
                 _pregame.Reset();
-                ChangeState(GameState.Pregame);
+                _coinFlip.Reset();
+                Transition(_flow.StartPregame);
                 break;
             case "Resume":
-                ChangeState(GameState.Playing);
+                Transition(_flow.Resume);
                 break;
             case "MainMenu":
                 _mainMenu.ReturnToStartMenu();
-                ChangeState(GameState.MainMenu);
+                Transition(_flow.ReturnToMenu);
                 break;
             case "ExitGame":
                 _exitRequested = true;
@@ -318,11 +444,46 @@ public sealed class GameApplication
         _settings.Save(_window, _gameConfig);
     }
 
-    private void ChangeState(GameState next)
+    private void Transition(Action transition)
     {
-        if (_state == next) return;
-        _log.Write("INFO", $"State {_state} -> {next}");
-        _state = next;
+        string previous = $"{_flow.State}/{_flow.Phase}/{_flow.Kickoff}";
+        transition();
+        string current = $"{_flow.State}/{_flow.Phase}/{_flow.Kickoff}";
+        if (previous != current)
+            _log.Write("INFO", $"State {previous} -> {current}");
+    }
+
+    private void DrawCoinFlip()
+    {
+        int width = Raylib.GetScreenWidth();
+        int height = Raylib.GetScreenHeight();
+        float scale = MathF.Min(width / 1280f, height / 720f);
+        int titleSize = Math.Max(20, (int)MathF.Round(30f * scale));
+        int detailSize = Math.Max(14, (int)MathF.Round(20f * scale));
+        int bandHeight = Math.Max(48, (int)MathF.Round(84f * scale));
+        Raylib.DrawRectangle(0, 0, width, bandHeight,
+            new Color(5, 13, 23, 220));
+        Raylib.DrawRectangle(0, height - bandHeight, width, bandHeight,
+            new Color(5, 13, 23, 220));
+
+        void Center(string value, int y, int size, Color color) =>
+            Raylib.DrawText(value, (width - Raylib.MeasureText(value, size)) / 2,
+                y, size, color);
+
+        Center("COIN FLIP", Math.Max(8, bandHeight / 4), titleSize, Color.White);
+        string status = _coinFlip.Result is null
+            ? $"AWAY CALLS: {_coinFlip.Call.ToString().ToUpperInvariant()}"
+            : !_coinFlip.ReadyToContinue
+                ? "COIN IN THE AIR"
+                : $"{_coinFlip.Result.Value.ToString().ToUpperInvariant()} - {_coinFlip.Winner} WINS THE TOSS";
+        Center(status, height - bandHeight + 9, detailSize, Color.White);
+        string instruction = _coinFlip.Result is null
+            ? "LEFT / RIGHT: CALL    ENTER: FLIP    ESC: BACK"
+            : _coinFlip.ReadyToContinue
+                ? "ENTER: SELECT KICK RETURN    ESC: BACK"
+                : "WAIT FOR THE COIN";
+        Center(instruction, height - bandHeight + detailSize + 15,
+            Math.Max(11, (int)MathF.Round(15f * scale)), Color.Yellow);
     }
 
     private void DrawKickoffStatus()
@@ -330,20 +491,23 @@ public sealed class GameApplication
         int width = Math.Min(Raylib.GetScreenWidth() - 16, 560);
         int y = Raylib.GetScreenHeight() - 44;
         Raylib.DrawRectangle(8, y, width, 36, new Color(3, 10, 17, 220));
-        Raylib.DrawText(_field.KickoffStatus, 16, y + 8, 18, Color.White);
+        Raylib.DrawText(_field.KickoffStatus, 16, y + 4, 16, Color.White);
+        if (_field.CanSwitchReturner)
+            Raylib.DrawText($"{DebugBinding("SwitchReturner")}: SWITCH RETURNER {_field.SelectedReturnerNumber}/{_field.AssignedReturnerCount}",
+                16, y + 21, 12, Color.Yellow);
     }
 
     private void DrawDebug(PixelViewport viewport)
     {
         Raylib.DrawRectangle(8, 8, 500, 162, new Color(3, 10, 17, 220));
-        Raylib.DrawText($"FPS: {Raylib.GetFPS()}  State: {_state}", 16, 14, 18, Color.White);
+        Raylib.DrawText($"FPS: {Raylib.GetFPS()}  State: {_flow.State}/{_flow.Phase}/{_flow.Kickoff}", 16, 14, 18, Color.White);
         Raylib.DrawText($"Player: {_field.PlayerTeam} at {_field.PlayerPosition.X:0.0}, {_field.PlayerPosition.Y:0.0}",
             16, 36, 18, Color.White);
         Raylib.DrawText($"Logical: {viewport.Width}x{viewport.Height}  Scale: {viewport.Scale:0.##}",
             16, 58, 18, Color.White);
-        Raylib.DrawText($"{_field.KickoffPhaseName}: {_field.PlayerAnimation} dir={_field.PlayerDirection} frame={_field.PlayerFrame}",
+        Raylib.DrawText($"{_field.KickoffPhaseName}: {_field.PlayerPlayStateName}/{_field.PlayerAnimation} dir={_field.PlayerDirection} frame={_field.PlayerFrame}",
             16, 80, 18, Color.White);
-        if (_state == GameState.Playing)
+        if (_flow.IsKickoffLive)
         {
             Raylib.DrawText($"Ball: {_field.BallStateName}  Recovery: {_field.ReturnerRecovery:0.00}s  Blocks: {_field.ActiveBlockCount}",
                 16, 102, 15, Color.White);
@@ -352,19 +516,21 @@ public sealed class GameApplication
                 $"{_field.LatestActionName}: {result.Outcome}  score {result.Score:+0.#;-0.#;0}";
             Raylib.DrawText(action, 16, 124, 15, Color.White);
             string rolls = result is null ?
-                $"Camera Y: {_field.CameraTop:0.0}  Edge: {_gameConfig.ScrollEdgeBuffer:0.#}" :
+                $"Camera Y: {_field.CameraTop:0.0}  Edge: {_gameConfig.ScrollEdgeBuffer:0.#}  Score lead: {_gameConfig.ScrollScoringLead:0.#}" :
                 $"Skill {result.PrimarySkill} vs {result.OpposingSkill}  dice {result.PrimaryRoll}/{result.OpposingRoll}  mod {result.ModifierTotal:+0;-0;0}";
             Raylib.DrawText(rolls, 16, 146, 15, Color.White);
         }
         else
         {
-            string detail = _state == GameState.Pregame
+            string detail = _flow.State == GameState.Pregame
                 ? $"Intro: {_pregame.Stage} {_pregame.Elapsed:0.0}/{PregameSequence.TotalSeconds:0.0}s"
-                : $"Menu: {ActiveMenuName}";
+                : _flow.IsKickoffSelection
+                    ? $"Play: {_playSelection.Selected.Name} ({(_playSelection.CanStart ? "ready" : "upcoming")})"
+                    : $"Menu: {ActiveMenuName}";
             Raylib.DrawText(detail, 16, 102, 18, Color.White);
-            Raylib.DrawText($"Entities: {_field.FieldPlayerCount}+{_field.SidelinePlayerCount}",
+            Raylib.DrawText($"Roster: {_field.RosterPlayerCount}  Field: {_field.FieldPlayerCount}  Sidelines: {_field.SidelinePlayerCount}  Coaches: {_field.CoachCount}",
                 16, 124, 18, Color.White);
-            Raylib.DrawText($"Camera Y: {_field.CameraTop:0.0}  Edge buffer: {_gameConfig.ScrollEdgeBuffer:0.#}",
+            Raylib.DrawText($"Camera Y: {_field.CameraTop:0.0}  Edge: {_gameConfig.ScrollEdgeBuffer:0.#}  Score lead: {_gameConfig.ScrollScoringLead:0.#}",
                 16, 146, 18, Color.White);
         }
         DrawDebugBindings();
@@ -377,14 +543,15 @@ public sealed class GameApplication
             ("MoveUp", "Move Up"), ("MoveDown", "Move Down"),
             ("MoveLeft", "Move Left"), ("MoveRight", "Move Right"),
             ("Throw", "Throw"), ("CatchStationary", "Catch Still"),
-            ("CatchRac", "Catch & Run"), ("CatchHigh", "Catch High"),
+            ("CatchRac", "Catch & Run"), ("SwitchReturner", "Switch Returner"),
+            ("CatchHigh", "Catch High"),
             ("CatchDive", "Catch Dive"), ("Kick", "Kick"),
             ("BullRush", "Bull Rush"), ("Engage", "Engage"),
             ("BlockLoss", "Block Loss"), ("Pause", "Pause"),
             ("ToggleDebug", "Debug")
         ];
-        const int rows = 8;
-        Raylib.DrawRectangle(8, 180, Math.Min(624, Raylib.GetScreenWidth() - 16), 130,
+        const int rows = 9;
+        Raylib.DrawRectangle(8, 180, Math.Min(624, Raylib.GetScreenWidth() - 16), 143,
             new Color(3, 10, 17, 220));
         Raylib.DrawText("CONTROLS  KEYBOARD / CONTROLLER", 16, 184, 14, Color.White);
         for (int index = 0; index < actions.Length; index++)

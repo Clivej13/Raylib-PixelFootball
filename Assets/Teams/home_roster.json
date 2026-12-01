@@ -1,0 +1,434 @@
+{
+  "Team": "Home",
+  "Players": [
+    {
+      "Id": "H-QB-1",
+      "Captain": true,
+      "Position": "QB",
+      "Depth": 1,
+      "Starter": true,
+      "GameDayActive": true,
+      "KickoffSlot": -1
+    },
+    {
+      "Id": "H-QB-2",
+      "Position": "QB",
+      "Depth": 2,
+      "Starter": false,
+      "GameDayActive": true,
+      "KickoffSlot": -1
+    },
+    {
+      "Id": "H-QB-3",
+      "Position": "QB",
+      "Depth": 3,
+      "Starter": false,
+      "GameDayActive": false,
+      "KickoffSlot": -1
+    },
+    {
+      "Id": "H-RB-1",
+      "Captain": true,
+      "Position": "RB",
+      "Depth": 1,
+      "Starter": true,
+      "GameDayActive": true,
+      "KickoffSlot": -1
+    },
+    {
+      "Id": "H-RB-2",
+      "Position": "RB",
+      "Depth": 2,
+      "Starter": false,
+      "GameDayActive": true,
+      "KickoffSlot": 0
+    },
+    {
+      "Id": "H-RB-3",
+      "Position": "RB",
+      "Depth": 3,
+      "Starter": false,
+      "GameDayActive": true,
+      "KickoffSlot": -1
+    },
+    {
+      "Id": "H-RB-4",
+      "Position": "RB",
+      "Depth": 4,
+      "Starter": false,
+      "GameDayActive": false,
+      "KickoffSlot": -1
+    },
+    {
+      "Id": "H-WR-1",
+      "Position": "WR",
+      "Depth": 1,
+      "Starter": true,
+      "GameDayActive": true,
+      "KickoffSlot": -1
+    },
+    {
+      "Id": "H-WR-2",
+      "Position": "WR",
+      "Depth": 2,
+      "Starter": true,
+      "GameDayActive": true,
+      "KickoffSlot": -1
+    },
+    {
+      "Id": "H-WR-3",
+      "Position": "WR",
+      "Depth": 3,
+      "Starter": true,
+      "GameDayActive": true,
+      "KickoffSlot": -1
+    },
+    {
+      "Id": "H-WR-4",
+      "Position": "WR",
+      "Depth": 4,
+      "Starter": false,
+      "GameDayActive": true,
+      "KickoffSlot": 1
+    },
+    {
+      "Id": "H-WR-5",
+      "Position": "WR",
+      "Depth": 5,
+      "Starter": false,
+      "GameDayActive": true,
+      "KickoffSlot": 2
+    },
+    {
+      "Id": "H-WR-6",
+      "Position": "WR",
+      "Depth": 6,
+      "Starter": false,
+      "GameDayActive": false,
+      "KickoffSlot": -1
+    },
+    {
+      "Id": "H-TE-1",
+      "Position": "TE",
+      "Depth": 1,
+      "Starter": true,
+      "GameDayActive": true,
+      "KickoffSlot": -1
+    },
+    {
+      "Id": "H-TE-2",
+      "Position": "TE",
+      "Depth": 2,
+      "Starter": false,
+      "GameDayActive": true,
+      "KickoffSlot": 3
+    },
+    {
+      "Id": "H-TE-3",
+      "Position": "TE",
+      "Depth": 3,
+      "Starter": false,
+      "GameDayActive": true,
+      "KickoffSlot": -1
+    },
+    {
+      "Id": "H-OL-1",
+      "Captain": true,
+      "Position": "OL",
+      "Depth": 1,
+      "Starter": true,
+      "GameDayActive": true,
+      "KickoffSlot": -1
+    },
+    {
+      "Id": "H-OL-2",
+      "Position": "OL",
+      "Depth": 2,
+      "Starter": true,
+      "GameDayActive": true,
+      "KickoffSlot": -1
+    },
+    {
+      "Id": "H-OL-3",
+      "Position": "OL",
+      "Depth": 3,
+      "Starter": true,
+      "GameDayActive": true,
+      "KickoffSlot": -1
+    },
+    {
+      "Id": "H-OL-4",
+      "Position": "OL",
+      "Depth": 4,
+      "Starter": true,
+      "GameDayActive": true,
+      "KickoffSlot": -1
+    },
+    {
+      "Id": "H-OL-5",
+      "Position": "OL",
+      "Depth": 5,
+      "Starter": true,
+      "GameDayActive": true,
+      "KickoffSlot": -1
+    },
+    {
+      "Id": "H-OL-6",
+      "Position": "OL",
+      "Depth": 6,
+      "Starter": false,
+      "GameDayActive": true,
+      "KickoffSlot": -1
+    },
+    {
+      "Id": "H-OL-7",
+      "Position": "OL",
+      "Depth": 7,
+      "Starter": false,
+      "GameDayActive": true,
+      "KickoffSlot": -1
+    },
+    {
+      "Id": "H-OL-8",
+      "Position": "OL",
+      "Depth": 8,
+      "Starter": false,
+      "GameDayActive": true,
+      "KickoffSlot": -1
+    },
+    {
+      "Id": "H-OL-9",
+      "Position": "OL",
+      "Depth": 9,
+      "Starter": false,
+      "GameDayActive": true,
+      "KickoffSlot": -1
+    },
+    {
+      "Id": "H-DL-1",
+      "Position": "DL",
+      "Depth": 1,
+      "Starter": true,
+      "GameDayActive": true,
+      "KickoffSlot": -1
+    },
+    {
+      "Id": "H-DL-2",
+      "Position": "DL",
+      "Depth": 2,
+      "Starter": true,
+      "GameDayActive": true,
+      "KickoffSlot": -1
+    },
+    {
+      "Id": "H-DL-3",
+      "Position": "DL",
+      "Depth": 3,
+      "Starter": true,
+      "GameDayActive": true,
+      "KickoffSlot": -1
+    },
+    {
+      "Id": "H-DL-4",
+      "Position": "DL",
+      "Depth": 4,
+      "Starter": true,
+      "GameDayActive": true,
+      "KickoffSlot": -1
+    },
+    {
+      "Id": "H-DL-5",
+      "Position": "DL",
+      "Depth": 5,
+      "Starter": false,
+      "GameDayActive": true,
+      "KickoffSlot": 10
+    },
+    {
+      "Id": "H-DL-6",
+      "Position": "DL",
+      "Depth": 6,
+      "Starter": false,
+      "GameDayActive": true,
+      "KickoffSlot": -1
+    },
+    {
+      "Id": "H-DL-7",
+      "Position": "DL",
+      "Depth": 7,
+      "Starter": false,
+      "GameDayActive": true,
+      "KickoffSlot": -1
+    },
+    {
+      "Id": "H-DL-8",
+      "Position": "DL",
+      "Depth": 8,
+      "Starter": false,
+      "GameDayActive": true,
+      "KickoffSlot": -1
+    },
+    {
+      "Id": "H-DL-9",
+      "Position": "DL",
+      "Depth": 9,
+      "Starter": false,
+      "GameDayActive": false,
+      "KickoffSlot": -1
+    },
+    {
+      "Id": "H-LB-1",
+      "Captain": true,
+      "Position": "LB",
+      "Depth": 1,
+      "Starter": true,
+      "GameDayActive": true,
+      "KickoffSlot": -1
+    },
+    {
+      "Id": "H-LB-2",
+      "Position": "LB",
+      "Depth": 2,
+      "Starter": true,
+      "GameDayActive": true,
+      "KickoffSlot": -1
+    },
+    {
+      "Id": "H-LB-3",
+      "Position": "LB",
+      "Depth": 3,
+      "Starter": true,
+      "GameDayActive": true,
+      "KickoffSlot": -1
+    },
+    {
+      "Id": "H-LB-4",
+      "Position": "LB",
+      "Depth": 4,
+      "Starter": false,
+      "GameDayActive": true,
+      "KickoffSlot": 4
+    },
+    {
+      "Id": "H-LB-5",
+      "Position": "LB",
+      "Depth": 5,
+      "Starter": false,
+      "GameDayActive": true,
+      "KickoffSlot": 6
+    },
+    {
+      "Id": "H-LB-6",
+      "Position": "LB",
+      "Depth": 6,
+      "Starter": false,
+      "GameDayActive": true,
+      "KickoffSlot": -1
+    },
+    {
+      "Id": "H-CB-1",
+      "Position": "CB",
+      "Depth": 1,
+      "Starter": true,
+      "GameDayActive": true,
+      "KickoffSlot": -1
+    },
+    {
+      "Id": "H-CB-2",
+      "Position": "CB",
+      "Depth": 2,
+      "Starter": true,
+      "GameDayActive": true,
+      "KickoffSlot": -1
+    },
+    {
+      "Id": "H-CB-3",
+      "Position": "CB",
+      "Depth": 3,
+      "Starter": false,
+      "GameDayActive": true,
+      "KickoffSlot": 7
+    },
+    {
+      "Id": "H-CB-4",
+      "Position": "CB",
+      "Depth": 4,
+      "Starter": false,
+      "GameDayActive": true,
+      "KickoffSlot": 8
+    },
+    {
+      "Id": "H-CB-5",
+      "Position": "CB",
+      "Depth": 5,
+      "Starter": false,
+      "GameDayActive": true,
+      "KickoffSlot": -1
+    },
+    {
+      "Id": "H-CB-6",
+      "Position": "CB",
+      "Depth": 6,
+      "Starter": false,
+      "GameDayActive": false,
+      "KickoffSlot": -1
+    },
+    {
+      "Id": "H-S-1",
+      "Captain": true,
+      "Position": "S",
+      "Depth": 1,
+      "Starter": true,
+      "GameDayActive": true,
+      "KickoffSlot": -1
+    },
+    {
+      "Id": "H-S-2",
+      "Position": "S",
+      "Depth": 2,
+      "Starter": true,
+      "GameDayActive": true,
+      "KickoffSlot": -1
+    },
+    {
+      "Id": "H-S-3",
+      "Position": "S",
+      "Depth": 3,
+      "Starter": false,
+      "GameDayActive": true,
+      "KickoffSlot": 9
+    },
+    {
+      "Id": "H-S-4",
+      "Position": "S",
+      "Depth": 4,
+      "Starter": false,
+      "GameDayActive": true,
+      "KickoffSlot": -1
+    },
+    {
+      "Id": "H-K-1",
+      "Position": "K",
+      "Depth": 1,
+      "Starter": true,
+      "GameDayActive": true,
+      "KickoffSlot": 5
+    },
+    {
+      "Id": "H-P-1",
+      "Position": "P",
+      "Depth": 1,
+      "Starter": true,
+      "GameDayActive": true,
+      "KickoffSlot": -1
+    },
+    {
+      "Id": "H-LS-1",
+      "Position": "LS",
+      "Depth": 1,
+      "Starter": true,
+      "GameDayActive": true,
+      "KickoffSlot": -1
+    }
+  ]
+}

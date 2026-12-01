@@ -1,0 +1,8 @@
+{
+  "GridColumns": 3,
+  "GridRows": 3,
+  "Slots": [
+    { "PlayFile": "kick_return_single.json" },
+    { "PlayFile": "kick_return_double.json" }
+  ]
+}

@@ -8,7 +8,7 @@ internal readonly record struct PlayerSpawn(
 internal static class FieldPopulation
 {
     public const int FieldCount = 22;
-    public const int SidelineCount = 75;
+    public const int SidelineCount = 84;
 
     public static PlayerSpawn[] CreateField()
     {
@@ -26,23 +26,16 @@ internal static class FieldPopulation
         return spawns;
     }
 
-    public static PlayerSpawn[] CreateSidelines()
+    public static PlayerSpawn[] CreateSidelines(TeamRoster home, TeamRoster away,
+        float fieldTop = -170f)
     {
-        var spawns = new PlayerSpawn[SidelineCount];
-        for (int i = 0; i < SidelineCount; i++)
-        {
-            bool left = i < 38;
-            int local = left ? i : i - 38;
-            int column = local / 19;
-            int row = local % 19;
-            float x = left ? 12 + column * 17 : 291 + column * 17;
-            float y = 10 + row * 9;
-            spawns[i] = new PlayerSpawn(
-                new Vector2(x, y),
-                left ? 2 : 6,
-                (i % 8) * 0.1f,
-                left ? TeamId.Home : TeamId.Away);
-        }
+        PlayerSpawn[] spawns = [.. new[] { home, away }
+            .SelectMany(roster => roster.Sideline.Select((member, index) =>
+                new PlayerSpawn(RosterLayout.SidelinePosition(roster, member, fieldTop),
+                    roster.Team == TeamId.Home ? 2 : 6,
+                    index % 8 * 0.1f, roster.Team)))];
+        if (spawns.Length != SidelineCount)
+            throw new InvalidDataException("Sideline roster needs 42 players per team.");
         return spawns;
     }
 }

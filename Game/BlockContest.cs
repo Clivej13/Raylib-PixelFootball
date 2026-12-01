@@ -2,7 +2,33 @@ using System.Numerics;
 
 namespace RaylibPixelFootball.Game;
 
-internal enum BlockOutcome { Active, BlockerWins, CoverageWins, Released }
+internal enum BlockOutcome { Active, BlockerPancakes, DefenderPancakes, Released }
+
+// A check can gain ground without ending the engagement. Critical results
+// settle it with a pancake; neutral checks leave both players engaged.
+internal enum BlockExchangeOutcome
+{
+    Neutral,
+    DefenderGainsGround,
+    DefenderPancakes,
+    BlockerGainsGround,
+    BlockerPancakes
+}
+
+internal static class BlockExchange
+{
+    public static BlockExchangeOutcome For(ActionOutcome outcome) => outcome switch
+    {
+        ActionOutcome.CriticalFailure => BlockExchangeOutcome.DefenderPancakes,
+        ActionOutcome.MajorFailure or ActionOutcome.MinorFailure =>
+            BlockExchangeOutcome.DefenderGainsGround,
+        ActionOutcome.Neutral => BlockExchangeOutcome.Neutral,
+        ActionOutcome.MinorSuccess or ActionOutcome.MajorSuccess =>
+            BlockExchangeOutcome.BlockerGainsGround,
+        ActionOutcome.CriticalSuccess => BlockExchangeOutcome.BlockerPancakes,
+        _ => throw new ArgumentOutOfRangeException(nameof(outcome))
+    };
+}
 
 // One continuous engagement; the shared resolver decides grades, this class applies block rules.
 internal sealed class BlockContest
@@ -25,6 +51,8 @@ internal sealed class BlockContest
 
     public BlockOutcome Outcome { get; private set; } = BlockOutcome.Active;
     public ActionResult? LastResult { get; private set; }
+    public BlockExchangeOutcome? LastExchange { get; private set; }
+    public int ResolutionCount { get; private set; }
     public float Elapsed { get; private set; }
     public float HoldDuration => _holdDuration;
     public Vector2 MovementDelta { get; private set; }
@@ -74,8 +102,10 @@ internal sealed class BlockContest
                 _timer = 0f;
                 ResolveCheck(coverage + MovementDelta, blocker + MovementDelta, carrier);
             }
+            // Holding a defender for the full assignment is a completed block,
+            // not a shed. Only a decisive defender result knocks the blocker down.
             if (Outcome == BlockOutcome.Active && Elapsed + 0.00001f >= _holdDuration)
-                Outcome = BlockOutcome.CoverageWins;
+                Outcome = BlockOutcome.Released;
         }
         return Outcome;
     }
@@ -99,6 +129,8 @@ internal sealed class BlockContest
             ? ActionProfiles.Weights.Situational.LaneLeverage : 0;
         LastResult = _resolver.Resolve(new ActionContext(_blocking, _blockShedding,
             [new ActionModifier("Lane leverage", lane)]), _profile);
+        LastExchange = BlockExchange.For(LastResult.Outcome);
+        ResolutionCount++;
         ActionConsequence consequence = _profile.ConsequenceFor(LastResult.Outcome);
         if (consequence.DisplacementYards != 0f)
         {
@@ -116,9 +148,9 @@ internal sealed class BlockContest
         }
 
         if (LastResult.Outcome == ActionOutcome.CriticalFailure)
-            Outcome = BlockOutcome.CoverageWins;
+            Outcome = BlockOutcome.DefenderPancakes;
         else if (LastResult.Outcome == ActionOutcome.CriticalSuccess)
-            Outcome = BlockOutcome.BlockerWins;
+            Outcome = BlockOutcome.BlockerPancakes;
         else
         {
             BlockMotionWeights motion = ActionProfiles.Weights.BlockMotion;

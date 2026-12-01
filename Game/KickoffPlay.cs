@@ -3,33 +3,93 @@ using System.Numerics;
 namespace RaylibPixelFootball.Game;
 
 internal enum KickoffPhase { Windup, Flight, Bounce, Loose, Return, Dead }
-internal enum KickoffEndReason { None, OutOfBounds, EndZone, Tackled }
+internal enum KickAim { Left = -1, Center = 0, Right = 1 }
+internal enum KickoffEndReason { None, OutOfBounds, EndZone, Tackled, Touchback, KickOutOfBounds, Safety }
+
+internal readonly record struct BallPickupCandidate(int PlayerId, Vector2 Position,
+    PlayerAttributes Attributes, CatchFactors Factors = default);
 
 internal sealed class KickoffPlay
 {
     public static float WindupSeconds => ActionProfiles.Weights.Kickoff.WindupSeconds;
     public static float FlightSeconds => ActionProfiles.Weights.Kickoff.FlightSeconds;
     public static float CatchRadius => ActionProfiles.Weights.Kickoff.CatchRadius;
+    public static float BounceCatchRadius =>
+        ActionProfiles.Weights.Kickoff.BounceCatchRadius;
     private static float[] BounceFrameSeconds =>
         ActionProfiles.Weights.Kickoff.BounceFrameSeconds;
     private readonly BallPossession _possession = new();
     private readonly CatchHandler _catchHandler;
+    private readonly IActionRandom _kickRandom;
+    private readonly CpuKickPlanner _cpuPlanner;
     private PlayerAttributes _returnerAttributes = PlayerAttributes.KickoffReturnTeam(0);
     private Vector2 _origin;
     private Vector2 _landing;
+    private float _receivingEndLineY;
+    private int _kickDirection;
+    private Vector2 _bounceOrigin;
+    private Vector2 _bounceTarget;
+    private float _bounceRadius;
+    private bool _bounceInProgress;
+    private int _bounceCount;
     private float _elapsed;
     private float _looseTime;
     private int _bounceStartFrame = 16;
 
-    public KickoffPlay(ActionResolver? resolver = null, ActionConfig? catchProfile = null) =>
+    public KickoffPlay(ActionResolver? resolver = null, ActionConfig? catchProfile = null,
+        IActionRandom? kickRandom = null)
+    {
         _catchHandler = new CatchHandler(resolver ?? new ActionResolver(), catchProfile);
+        _kickRandom = kickRandom ?? new SharedActionRandom();
+        _cpuPlanner = new CpuKickPlanner(_kickRandom);
+    }
 
     public KickoffPhase Phase { get; private set; } = KickoffPhase.Windup;
+    public KickAim Aim { get; private set; } = KickAim.Center;
     public KickoffEndReason EndReason { get; private set; }
     public BallPossession Ball => _possession;
     public ActionResult? LastCatchResult { get; private set; }
+    public int? LastCatchPlayerId { get; private set; }
     public Vector2 BallPosition { get; private set; }
     public Vector2 LandingPosition => _landing;
+    public Vector2 IntendedLandingPosition { get; private set; }
+    public float IntendedDistanceYards { get; private set; }
+    public float BouncePossibilityRadius => _bounceInProgress ? _bounceRadius : 0f;
+    public Vector2 MarkerPosition => Phase == KickoffPhase.Bounce && _bounceInProgress
+        ? BallPosition : _landing;
+    public Vector2 PursuitTarget => Phase switch
+    {
+        KickoffPhase.Bounce when _bounceInProgress => _bounceTarget,
+        KickoffPhase.Loose => BallPosition,
+        _ => _landing
+    };
+    public bool LandingMarkerVisible => Phase is KickoffPhase.Windup or KickoffPhase.Flight
+        || Phase == KickoffPhase.Bounce && _bounceInProgress;
+    public float LandingMarkerSize
+    {
+        get
+        {
+            KickoffWeights weights = ActionProfiles.Weights.Kickoff;
+            if (Phase == KickoffPhase.Bounce && _bounceInProgress)
+            {
+                float progress = Math.Clamp(_elapsed / CurrentBounceDuration, 0f, 1f);
+                float possibleLandingDiameter = MathF.Max(weights.LandingMarkerEndSize,
+                    2f * _bounceRadius);
+                return weights.LandingMarkerEndSize
+                    + (possibleLandingDiameter - weights.LandingMarkerEndSize)
+                    * MathF.Sin(progress * MathF.PI);
+            }
+            float flightProgress = Phase == KickoffPhase.Flight
+                ? Math.Clamp(_elapsed / weights.FlightSeconds, 0f, 1f) : 0f;
+            return weights.LandingMarkerStartSize
+                + (weights.LandingMarkerEndSize - weights.LandingMarkerStartSize)
+                * flightProgress;
+        }
+    }
+    private static float BounceDuration => BounceFrameSeconds.Sum();
+    private float BounceScale => MathF.Pow(ActionProfiles.Weights.Kickoff.BounceDecay,
+        _bounceCount - 1);
+    private float CurrentBounceDuration => BounceDuration * BounceScale;
     public Vector2 CameraTarget => BallPosition;
     public int BallFrame { get; private set; }
     public string Status => Phase switch
@@ -46,45 +106,111 @@ internal sealed class KickoffPlay
             "UNSECURED  |  Protect the ball",
         KickoffPhase.Return when _possession.State == BallPossessionState.SecuringPossession =>
             "SECURING  |  Finish the catch",
-        KickoffPhase.Return => "RETURN  |  Run downfield and avoid tacklers",
+        KickoffPhase.Return => "RETURN  |  Run toward the scoring end zone",
         KickoffPhase.Dead when EndReason == KickoffEndReason.OutOfBounds =>
-            "OUT OF BOUNDS  |  Press K to kick off again",
+            "OUT OF BOUNDS  |  Press K to choose next play",
         KickoffPhase.Dead when EndReason == KickoffEndReason.EndZone =>
-            "END ZONE  |  Press K to kick off again",
+            "END ZONE  |  Press K to choose next play",
         KickoffPhase.Dead when EndReason == KickoffEndReason.Tackled =>
-            "TACKLED  |  Press K to kick off again",
-        _ => "PLAY OVER  |  Press K to kick off again"
+            "TACKLED  |  Press K to choose next play",
+        KickoffPhase.Dead when EndReason == KickoffEndReason.Touchback =>
+            "TOUCHBACK  |  Press K to choose next play",
+        KickoffPhase.Dead when EndReason == KickoffEndReason.KickOutOfBounds =>
+            "KICK OUT OF BOUNDS - FOUL  |  Press K to choose next play",
+        KickoffPhase.Dead when EndReason == KickoffEndReason.Safety =>
+            "SAFETY  |  Press K to choose next play",
+        _ => "PLAY OVER  |  Press K to choose next play"
     };
 
+    // Explicit target path used by deterministic tests and future set plays.
     public void Begin(Vector2 kicker, Vector2 returner, PlayerAttributes? attributes = null)
     {
+        int direction = Math.Sign(returner.Y - kicker.Y);
+        if (direction == 0)
+            throw new ArgumentException("Kicker and returner must be at different field depths.");
+        float endLine = direction < 0 ? -170f : 350f;
+        BeginAt(kicker, returner, KickAim.Center, attributes, endLine, direction);
+    }
+
+    public void BeginCpuKick(Vector2 kicker, Vector2 returner,
+        PlayerAttributes? attributes = null, float fieldTop = -170f,
+        float fieldBottom = 350f)
+    {
+        int direction = Math.Sign(returner.Y - kicker.Y);
+        if (direction == 0)
+            throw new ArgumentException("Kicker and returner must be at different field depths.");
+        KickIntent intent = _cpuPlanner.Choose(
+            (attributes ?? PlayerAttributes.KickoffReturnTeam(0)).Get(PlayerAttribute.Returning));
+        KickoffWeights weights = ActionProfiles.Weights.Kickoff;
+        float endLine = direction < 0 ? fieldTop : fieldBottom;
+        int distanceYards = intent.Touchback
+            ? (int)MathF.Ceiling(MathF.Abs(endLine - kicker.Y)
+                / PlayerEntity.WorldUnitsPerYard) + weights.TouchbackOvershootYards
+            : intent.DistanceYards;
+        float fieldCenter = (FieldPlayBounds.LeftSideline
+            + FieldPlayBounds.RightSideline) / 2f;
+        Vector2 intended = new(
+            fieldCenter + (int)intent.Lane * weights.AimLaneOffset,
+            kicker.Y + direction * distanceYards * PlayerEntity.WorldUnitsPerYard);
+        BeginAt(kicker, intended, intent.Lane, attributes, endLine, direction);
+    }
+
+    private void BeginAt(Vector2 kicker, Vector2 intended, KickAim lane,
+        PlayerAttributes? attributes, float receivingEndLineY, int direction)
+    {
         _origin = kicker;
-        _landing = returner;
+        _receivingEndLineY = receivingEndLineY;
+        _kickDirection = direction;
+        Aim = lane;
+        IntendedLandingPosition = intended;
+        IntendedDistanceYards = MathF.Abs(intended.Y - kicker.Y)
+            / PlayerEntity.WorldUnitsPerYard;
+        KickoffWeights weights = ActionProfiles.Weights.Kickoff;
+        int offsetX = _kickRandom.NextInclusive(-weights.LandingSpreadX,
+            weights.LandingSpreadX);
+        int offsetY = _kickRandom.NextInclusive(-weights.LandingSpreadY,
+            weights.LandingSpreadY);
+        if (Math.Abs(offsetX) > weights.LandingSpreadX
+            || Math.Abs(offsetY) > weights.LandingSpreadY)
+            throw new InvalidOperationException("Kick RNG returned an out-of-range offset.");
+        _landing = intended + new Vector2(offsetX, offsetY);
         _returnerAttributes = attributes ?? PlayerAttributes.KickoffReturnTeam(0);
-        _possession.BeginFlight(kicker, BallPlayType.Kickoff);
+        _possession.PlaceForKick(kicker);
         BallPosition = kicker;
-        BallFrame = 8;
+        BallFrame = 0;
         LastCatchResult = null;
+        LastCatchPlayerId = null;
         EndReason = KickoffEndReason.None;
         _elapsed = 0f;
         _looseTime = 0f;
         _bounceStartFrame = 16;
+        _bounceOrigin = _landing;
+        _bounceTarget = _landing;
+        _bounceRadius = 0f;
+        _bounceInProgress = false;
+        _bounceCount = 0;
         Phase = KickoffPhase.Windup;
     }
 
     public void Update(float deltaTime, Vector2 returner, CatchFactors factors = default)
+        => Update(deltaTime, returner, [new BallPickupCandidate(0, returner,
+            _returnerAttributes, factors)]);
+
+    public void Update(float deltaTime, Vector2 returner,
+        IReadOnlyList<BallPickupCandidate> candidates)
     {
         if (!float.IsFinite(deltaTime) || deltaTime < 0f)
             throw new ArgumentOutOfRangeException(nameof(deltaTime));
         while (deltaTime > 0f)
         {
             float step = Math.Min(deltaTime, 0.05f);
-            Step(step, returner, factors);
+            Step(step, returner, candidates);
             deltaTime -= step;
         }
     }
 
-    private void Step(float deltaTime, Vector2 returner, CatchFactors factors)
+    private void Step(float deltaTime, Vector2 returner,
+        IReadOnlyList<BallPickupCandidate> candidates)
     {
         switch (Phase)
         {
@@ -93,14 +219,19 @@ internal sealed class KickoffPlay
                 BallPosition = _origin;
                 if (_elapsed >= WindupSeconds)
                 {
+                    _possession.BeginFlight(_origin, BallPlayType.Kickoff);
+                    BallFrame = 8;
                     Phase = KickoffPhase.Flight;
                     _elapsed = 0f;
                 }
                 break;
             case KickoffPhase.Flight:
+                float previousProgress = _elapsed / FlightSeconds;
                 _elapsed = Math.Min(FlightSeconds, _elapsed + deltaTime);
                 float progress = _elapsed / FlightSeconds;
                 Vector2 ground = Vector2.Lerp(_origin, _landing, progress);
+                Vector2 previousGround = Vector2.Lerp(_origin, _landing, previousProgress);
+                if (TryEndKickAtBoundary(previousGround, ground)) break;
                 BallPosition = ground - new Vector2(0f,
                     MathF.Sin(progress * MathF.PI) * ActionProfiles.Weights.Kickoff.ArcHeight);
                 _possession.SetFlightPosition(BallPosition);
@@ -111,8 +242,8 @@ internal sealed class KickoffPlay
                     BallPosition = _landing;
                     _possession.SetFlightPosition(_landing);
                     _elapsed = 0f;
-                    if (Near(returner, _landing, CatchRadius))
-                        AttemptCatch(returner, factors);
+                    if (ClosestCandidate(candidates, _landing, CatchRadius) is { } catcher)
+                        AttemptCatch(catcher);
                     else
                     {
                         _possession.LandAt(_landing);
@@ -121,21 +252,52 @@ internal sealed class KickoffPlay
                 }
                 break;
             case KickoffPhase.Bounce:
-                _possession.Update(deltaTime, null, _landing.Y);
-                BallPosition = _possession.Position;
-                _elapsed += deltaTime;
-                BallFrame = _bounceStartFrame + BounceFrame(_elapsed);
-                if (_possession.CanAttemptCatch && Near(returner, BallPosition, CatchRadius))
-                    AttemptCatch(returner, factors);
-                else if (_possession.State == BallPossessionState.LooseBall)
-                    Phase = KickoffPhase.Loose;
+                if (_bounceInProgress)
+                {
+                    float previousBounceProgress = _elapsed / CurrentBounceDuration;
+                    _elapsed = Math.Min(CurrentBounceDuration, _elapsed + deltaTime);
+                    float bounceProgress = _elapsed / CurrentBounceDuration;
+                    Vector2 groundPath = Vector2.Lerp(_bounceOrigin, _bounceTarget,
+                        bounceProgress);
+                    Vector2 previousGroundPath = Vector2.Lerp(_bounceOrigin,
+                        _bounceTarget, previousBounceProgress);
+                    if (TryEndKickAtBoundary(previousGroundPath, groundPath)) break;
+                    BallPosition = groundPath - new Vector2(0f,
+                        MathF.Sin(bounceProgress * MathF.PI)
+                        * ActionProfiles.Weights.Kickoff.BounceArcHeight * BounceScale);
+                    _possession.MoveLooseBall(BallPosition);
+                }
+                else
+                {
+                    _possession.Update(deltaTime, null, _landing.Y);
+                    BallPosition = _possession.Position;
+                    _elapsed += deltaTime;
+                    if (_possession.State == BallPossessionState.LooseBall)
+                        BeginGroundBounce();
+                }
+                BallFrame = _bounceStartFrame + BounceFrame(_bounceInProgress
+                    ? _elapsed / CurrentBounceDuration * BounceDuration : _elapsed);
+                if (_possession.CanAttemptCatch
+                    && ClosestCandidate(candidates, BallPosition, BounceCatchRadius) is { } bounceCatcher)
+                    AttemptCatch(bounceCatcher);
+                else if (_bounceInProgress && _elapsed >= CurrentBounceDuration)
+                {
+                    if (_bounceCount < ActionProfiles.Weights.Kickoff.BounceCount)
+                        BeginGroundBounce();
+                    else
+                    {
+                        _bounceInProgress = false;
+                        Phase = KickoffPhase.Loose;
+                    }
+                }
                 else if (_possession.State == BallPossessionState.DeadBall)
                     Phase = KickoffPhase.Dead;
                 break;
             case KickoffPhase.Loose:
                 _looseTime += deltaTime;
-                if (_possession.CanAttemptCatch && Near(returner, BallPosition, CatchRadius))
-                    AttemptCatch(returner, factors);
+                if (_possession.CanAttemptCatch
+                    && ClosestCandidate(candidates, BallPosition, BounceCatchRadius) is { } looseCatcher)
+                    AttemptCatch(looseCatcher);
                 else if (_looseTime >= ActionProfiles.Weights.Kickoff.LooseBallTimeoutSeconds)
                 {
                     _possession.MarkDead(BallDeadReason.EndOfPlay);
@@ -143,17 +305,40 @@ internal sealed class KickoffPlay
                 }
                 break;
             case KickoffPhase.Return:
-                _possession.Update(deltaTime, returner, _landing.Y);
+                Vector2 carrierPosition = returner;
+                foreach (BallPickupCandidate candidate in candidates)
+                    if (candidate.PlayerId == _possession.CarrierId)
+                    {
+                        carrierPosition = candidate.Position;
+                        break;
+                    }
+                _possession.Update(deltaTime, carrierPosition, _landing.Y);
                 BallPosition = _possession.Position;
                 BallFrame = 0;
                 break;
         }
     }
 
-    private void AttemptCatch(Vector2 returner, CatchFactors factors)
+    private static BallPickupCandidate? ClosestCandidate(
+        IReadOnlyList<BallPickupCandidate> candidates, Vector2 ball, float radius)
     {
-        LastCatchResult = _catchHandler.Attempt(_possession, _returnerAttributes,
-            factors, playerId: 0, position: returner);
+        BallPickupCandidate? closest = null;
+        float distance = radius * radius;
+        foreach (BallPickupCandidate candidate in candidates)
+        {
+            float candidateDistance = Vector2.DistanceSquared(candidate.Position, ball);
+            if (candidateDistance > distance) continue;
+            distance = candidateDistance;
+            closest = candidate;
+        }
+        return closest;
+    }
+
+    private void AttemptCatch(BallPickupCandidate candidate)
+    {
+        LastCatchPlayerId = candidate.PlayerId;
+        LastCatchResult = _catchHandler.Attempt(_possession, candidate.Attributes,
+            candidate.Factors, candidate.PlayerId, candidate.Position);
         if (_possession.IsCarried)
         {
             Phase = KickoffPhase.Return;
@@ -161,7 +346,7 @@ internal sealed class KickoffPlay
             BallFrame = 0;
         }
         else
-            StartBounce(returner);
+            StartBounce(candidate.Position);
     }
 
     private void StartBounce(Vector2 returner)
@@ -171,7 +356,72 @@ internal sealed class KickoffPlay
         _bounceStartFrame = missX >= 12f ? 32 : missY >= 12f ? 24 : 16;
         _elapsed = 0f;
         BallFrame = _bounceStartFrame;
+        _bounceInProgress = false;
+        _bounceCount = 0;
         Phase = KickoffPhase.Bounce;
+        if (_possession.State == BallPossessionState.LooseBall)
+            BeginGroundBounce();
+    }
+
+    private void BeginGroundBounce()
+    {
+        KickoffWeights weights = ActionProfiles.Weights.Kickoff;
+        _bounceOrigin = _possession.Position;
+        float scale = MathF.Pow(weights.BounceDecay, _bounceCount);
+        int spreadX = (int)MathF.Round(weights.BounceSpreadX * scale);
+        int spreadY = (int)MathF.Round(weights.BounceSpreadY * scale);
+        _bounceRadius = MathF.Sqrt((float)spreadX * spreadX + (float)spreadY * spreadY);
+        int offsetX = _kickRandom.NextInclusive(-spreadX, spreadX);
+        int offsetY = _kickRandom.NextInclusive(-spreadY, spreadY);
+        if (Math.Abs(offsetX) > spreadX || Math.Abs(offsetY) > spreadY)
+            throw new InvalidOperationException("Bounce RNG returned an out-of-range offset.");
+        _bounceTarget = _bounceOrigin + new Vector2(offsetX, offsetY);
+        _elapsed = 0f;
+        _bounceCount++;
+        _bounceInProgress = true;
+    }
+
+    private bool TryEndKickAtBoundary(Vector2 start, Vector2 end)
+    {
+        float sideTime = float.PositiveInfinity;
+        float sideX = 0f;
+        if (start.X > FieldPlayBounds.LeftSideline
+            && end.X <= FieldPlayBounds.LeftSideline)
+        {
+            sideX = FieldPlayBounds.LeftSideline;
+            sideTime = (sideX - start.X) / (end.X - start.X);
+        }
+        else if (start.X < FieldPlayBounds.RightSideline
+            && end.X >= FieldPlayBounds.RightSideline)
+        {
+            sideX = FieldPlayBounds.RightSideline;
+            sideTime = (sideX - start.X) / (end.X - start.X);
+        }
+
+        float backTime = float.PositiveInfinity;
+        if ((_kickDirection < 0 && start.Y > _receivingEndLineY
+                && end.Y <= _receivingEndLineY)
+            || (_kickDirection > 0 && start.Y < _receivingEndLineY
+                && end.Y >= _receivingEndLineY))
+            backTime = (_receivingEndLineY - start.Y) / (end.Y - start.Y);
+
+        if (float.IsPositiveInfinity(sideTime) && float.IsPositiveInfinity(backTime))
+            return false;
+        if (sideTime <= backTime)
+            EndKick(KickoffEndReason.KickOutOfBounds,
+                new Vector2(sideX, Vector2.Lerp(start, end, sideTime).Y));
+        else
+            EndKick(KickoffEndReason.Touchback,
+                new Vector2(Vector2.Lerp(start, end, backTime).X, _receivingEndLineY));
+        return true;
+    }
+
+    private void EndKick(KickoffEndReason reason, Vector2 position)
+    {
+        BallPosition = position;
+        _possession.MarkDead(BallDeadReason.EndOfPlay, position);
+        EndReason = reason;
+        Phase = KickoffPhase.Dead;
     }
 
     public void FumbleAt(Vector2 position)
