@@ -11,7 +11,9 @@ internal sealed class StadiumArtwork : IDisposable
     private Texture2D _stadium;
     private Texture2D _portraitField;
 
-    public float GameplayFieldTop => (180f - 320f * _portraitField.Height / _portraitField.Width) / 2f;
+    // The wider artwork adds sidelines around the original 512-pixel-wide pitch.
+    // Keep the pitch at its established world scale so players and yard lines align.
+    public float GameplayFieldTop => PortraitDestination(_portraitField.Width, _portraitField.Height, 1f).Y;
     public float GameplayFieldBottom => 180f - GameplayFieldTop;
 
     public StadiumArtwork()
@@ -20,7 +22,7 @@ internal sealed class StadiumArtwork : IDisposable
         {
             _skyline = LoadReduced("football_stadium_512_8x.png", 4096, 2304);
             _stadium = LoadReduced("football_stadium_topdown_1024_8x.png", 8192, 4608);
-            _portraitField = LoadReduced("football_field_portrait_8x.png", 4096, 6656);
+            _portraitField = LoadReduced("football_field_portrait_8x.png", 5632, 6656);
         }
         catch
         {
@@ -71,17 +73,43 @@ internal sealed class StadiumArtwork : IDisposable
                 else if (progress > 0.8f) DrawBlack((progress - 0.8f) / 0.2f);
                 break;
             case PregameStage.FieldZoom:
-                float eased = progress * progress * (3f - 2f * progress);
-                DrawFieldZoom(eased);
+                DrawFieldZoom(sequence.PortraitZoom);
                 if (progress < 0.15f) DrawBlack(1f - progress / 0.15f);
                 break;
+            case PregameStage.Warmups:
+            case PregameStage.FieldClear:
+            case PregameStage.CaptainGather:
+            case PregameStage.CaptainWalk:
+            case PregameStage.CoinZoom:
             case PregameStage.Complete:
-                DrawGameplayField();
+                DrawFieldZoom(sequence.PortraitZoom);
                 break;
         }
     }
 
     public void DrawGameplayField() => DrawFieldZoom(1f);
+
+    public void DrawFieldOverview() => DrawFieldZoom(0f);
+
+    public float ZoomScale(float progress)
+    {
+        Rectangle current = PortraitDestination(_portraitField.Width,
+            _portraitField.Height, progress);
+        Rectangle full = PortraitDestination(_portraitField.Width,
+            _portraitField.Height, 1f);
+        return current.Width / full.Width;
+    }
+
+    public Vector2 ToZoomedGameplayPosition(Vector2 position, float progress)
+    {
+        Rectangle current = PortraitDestination(_portraitField.Width,
+            _portraitField.Height, progress);
+        Rectangle full = PortraitDestination(_portraitField.Width,
+            _portraitField.Height, 1f);
+        float scale = current.Width / full.Width;
+        return new Vector2(current.X + (position.X - full.X) * scale,
+            current.Y + (position.Y - full.Y) * scale);
+    }
 
     private static void DrawLandscape(Texture2D texture) =>
         Raylib.DrawTexturePro(texture,
@@ -89,14 +117,23 @@ internal sealed class StadiumArtwork : IDisposable
             new Rectangle(0, 0, 320, 180),
             Vector2.Zero, 0, Color.White);
 
+    internal static Rectangle PortraitDestination(int sourceWidth, int sourceHeight, float progress)
+    {
+        const float gameplayWidth = 320f;
+        const float originalPitchWidth = 512f;
+        const float startHeight = 180f;
+        float startWidth = startHeight * sourceWidth / sourceHeight;
+        float endWidth = gameplayWidth * sourceWidth / originalPitchWidth;
+        float width = startWidth + (endWidth - startWidth) * Math.Clamp(progress, 0f, 1f);
+        float height = width * sourceHeight / sourceWidth;
+        return new Rectangle((gameplayWidth - width) / 2f, (180f - height) / 2f,
+            width, height);
+    }
+
     private void DrawFieldZoom(float progress)
     {
-        const float startHeight = 180f;
-        float startWidth = startHeight * _portraitField.Width / _portraitField.Height;
-        float width = startWidth + (320f - startWidth) * Math.Clamp(progress, 0f, 1f);
-        float height = width * _portraitField.Height / _portraitField.Width;
-        var destination = new Rectangle((320f - width) / 2f, (180f - height) / 2f,
-            width, height);
+        Rectangle destination = PortraitDestination(_portraitField.Width,
+            _portraitField.Height, progress);
         Raylib.DrawTexturePro(_portraitField,
             new Rectangle(0, 0, _portraitField.Width, _portraitField.Height),
             destination, Vector2.Zero, 0, Color.White);

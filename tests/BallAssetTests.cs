@@ -1,11 +1,59 @@
 using System.Buffers.Binary;
+using System.Numerics;
 using Raylib_cs;
+using RaylibPixelFootball.Game;
 using Xunit;
 
 namespace RaylibPixelFootball.Tests;
 
 public sealed class BallAssetTests
 {
+    [Fact]
+    public void LandingMarkerSheetHasSixteenVisibleSquareFrames()
+    {
+        string path = Path.Combine(AppContext.BaseDirectory, "Assets", "Sprites", "Ball",
+            "football_landing_marker_rotate.png");
+        Image image = Raylib.LoadImage(path);
+        try
+        {
+            Assert.Equal(BallSpriteAssets.MarkerFrameSize * MarkerPlayback.FrameCount,
+                image.Width);
+            Assert.Equal(BallSpriteAssets.MarkerFrameSize, image.Height);
+            for (int frame = 0; frame < MarkerPlayback.FrameCount; frame++)
+            {
+                Rectangle bounds = BallSpriteAssets.MarkerFrameBounds(image, frame);
+                Assert.InRange(bounds.X, frame * BallSpriteAssets.MarkerFrameSize,
+                    (frame + 1) * BallSpriteAssets.MarkerFrameSize - 1);
+                Assert.True(bounds.Width > 0 && bounds.Height > 0);
+            }
+        }
+        finally { Raylib.UnloadImage(image); }
+    }
+
+    [Fact]
+    public void EveryLandingFrameRemainsCenteredOnTheMovingBall()
+    {
+        string path = Path.Combine(AppContext.BaseDirectory, "Assets", "Sprites",
+            "Ball", "football_landing_marker_rotate.png");
+        Image image = Raylib.LoadImage(path);
+        try
+        {
+            Vector2 ballAnchor = new(100f, 80f);
+            Vector2 ballCenter = BallSpriteAssets.VisualCenter(ballAnchor);
+            for (int frame = 0; frame < MarkerPlayback.FrameCount; frame++)
+            {
+                Rectangle visible = BallSpriteAssets.MarkerFrameBounds(image, frame);
+                Rectangle destination = BallSpriteAssets.MarkerDestination(
+                    visible, ballCenter, 48f);
+                Assert.Equal(ballCenter.X, destination.X + destination.Width / 2f);
+                Assert.Equal(ballCenter.Y, destination.Y + destination.Height / 2f);
+            }
+            Assert.Equal(ballAnchor.Y - BallSpriteAssets.DisplaySize / 2f,
+                ballCenter.Y);
+        }
+        finally { Raylib.UnloadImage(image); }
+    }
+
     [Fact]
     public void BallSheetHasFortySquareFrames()
     {

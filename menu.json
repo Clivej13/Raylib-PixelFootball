@@ -43,6 +43,7 @@
         { "Type": "KeyBind", "Text": "Throw", "Function": "Rebind", "Action": "Throw" },
         { "Type": "KeyBind", "Text": "Catch Stationary", "Function": "Rebind", "Action": "CatchStationary" },
         { "Type": "KeyBind", "Text": "Catch & Run", "Function": "Rebind", "Action": "CatchRac" },
+        { "Type": "KeyBind", "Text": "Switch Returner", "Function": "Rebind", "Action": "SwitchReturner" },
         { "Type": "KeyBind", "Text": "Catch High", "Function": "Rebind", "Action": "CatchHigh" },
         { "Type": "KeyBind", "Text": "Catch Dive", "Function": "Rebind", "Action": "CatchDive" },
         { "Type": "KeyBind", "Text": "Kick", "Function": "Rebind", "Action": "Kick" },

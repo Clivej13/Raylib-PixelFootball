@@ -24,6 +24,25 @@ public sealed class FieldPlayBoundsTests
             FieldPlayBounds.CheckCarrier(new Vector2(x, y), Top, Bottom));
 
     [Fact]
+    public void EachTeamScoresAtItsOppositeEndAndCanConcedeSafety()
+    {
+        Assert.Equal(-1, FieldPlayBounds.ScoringDirection(TeamId.Home));
+        Assert.Equal(1, FieldPlayBounds.ScoringDirection(TeamId.Away));
+        Assert.Equal(new Vector2(160f, -113f),
+            FieldPlayBounds.ScoringTarget(new Vector2(160f, 0f), TeamId.Home, Top, Bottom));
+        Assert.Equal(new Vector2(160f, 293f),
+            FieldPlayBounds.ScoringTarget(new Vector2(160f, 0f), TeamId.Away, Top, Bottom));
+        Assert.Equal(KickoffEndReason.EndZone,
+            FieldPlayBounds.CheckCarrier(new Vector2(160f, -113f), TeamId.Home, Top, Bottom));
+        Assert.Equal(KickoffEndReason.EndZone,
+            FieldPlayBounds.CheckCarrier(new Vector2(160f, 293f), TeamId.Away, Top, Bottom));
+        Assert.Equal(KickoffEndReason.Safety,
+            FieldPlayBounds.CheckCarrier(new Vector2(160f, 293f), TeamId.Home, Top, Bottom));
+        Assert.Equal(KickoffEndReason.Safety,
+            FieldPlayBounds.CheckCarrier(new Vector2(160f, -113f), TeamId.Away, Top, Bottom));
+    }
+
+    [Fact]
     public void AClampedCarrierCanStillReachTheSidelineEndCondition()
     {
         var carrier = new PlayerEntity(null!,
@@ -78,7 +97,8 @@ public sealed class FieldPlayBoundsTests
     private static KickoffPlay ReadyReturn()
     {
         Vector2 returner = new(160f, -82f);
-        var play = new KickoffPlay(new ActionResolver(new ScriptedActionRandom(6, 1)));
+        var play = new KickoffPlay(new ActionResolver(new ScriptedActionRandom(6, 1)),
+            kickRandom: new ScriptedActionRandom(0, 0, 0, 0));
         play.Begin(new Vector2(160f, 150f), returner);
         play.Update(2.7f, returner);
         Assert.Equal(KickoffPhase.Return, play.Phase);

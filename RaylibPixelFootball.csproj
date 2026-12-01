@@ -14,7 +14,7 @@
     <ProjectReference Include="../RaylibGameFramework.Logging/RaylibGameFramework.Logging.csproj" />
   </ItemGroup>
   <ItemGroup>
-    <None Update="config.json;input.json;menu.json;logging.json;action_weights.json" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
-    <None Update="Assets/Sprites/Players/**/*.png;Assets/Sprites/Field/**/*.png;Assets/Sprites/Ball/**/*.png" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <None Update="config.json;input.json;menu.json;logging.json;action_weights.json;Assets/Plays/**/*.json;Assets/Teams/**/*.json" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <None Update="Assets/Sprites/Players/**/*.png;Assets/Sprites/Field/**/*.png;Assets/Sprites/Ball/**/*.png;Assets/Sprites/Coin/**/*.png;Assets/Sprites/UI/**/*.png;Assets/Sprites/Officials/**/*.png;Assets/Sprites/Coaches/**/*.png" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

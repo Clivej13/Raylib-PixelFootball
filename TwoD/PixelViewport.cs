@@ -33,18 +33,21 @@ internal sealed class PixelViewport : IDisposable
         Height = height;
     }
 
-    public void Draw(Action drawScene, float cameraTop = 0f)
+    public void Draw(Action drawScene, float cameraTop = 0f,
+        float cameraViewHeight = WorldHeight)
     {
+        if (!float.IsFinite(cameraViewHeight) || cameraViewHeight < WorldHeight)
+            throw new ArgumentOutOfRangeException(nameof(cameraViewHeight));
         Raylib.BeginTextureMode(_target);
         try
         {
             Raylib.ClearBackground(new Color(19, 46, 36, 255));
             Raylib.BeginMode2D(new Camera2D
             {
-                Offset = Vector2.Zero,
-                Target = new Vector2(0f, cameraTop),
+                Offset = new Vector2(Width / 2f, 0f),
+                Target = new Vector2(WorldWidth / 2f, cameraTop),
                 Rotation = 0,
-                Zoom = WorldZoom
+                Zoom = WorldZoom * WorldHeight / cameraViewHeight
             });
             try
             {

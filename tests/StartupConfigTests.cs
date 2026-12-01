@@ -21,6 +21,35 @@ public sealed class StartupConfigTests
     }
 
     [Fact]
+    public void ReturnerSwitchUsesEAndCatchRunMovesToT()
+    {
+        var input = InputConfigLoader.Load(Path.Combine(AppContext.BaseDirectory, "input.json"));
+        var keyboard = input.Bindings.Where(binding =>
+            binding.Device.ToString() == "Keyboard").ToArray();
+        Assert.Equal("SwitchReturner", keyboard.Single(binding =>
+            binding.Input.ToString() == "E").Action);
+        Assert.Equal("CatchRac", keyboard.Single(binding =>
+            binding.Input.ToString() == "T").Action);
+    }
+
+    [Theory]
+    [InlineData("W", "Up")]
+    [InlineData("A", "Left")]
+    [InlineData("S", "Down")]
+    [InlineData("D", "Right")]
+    public void WasdNavigatesPlaySelectionAndStillMovesPlayers(string key, string direction)
+    {
+        var input = InputConfigLoader.Load(Path.Combine(AppContext.BaseDirectory, "input.json"));
+        string[] actions = input.Bindings.Where(binding =>
+                binding.Device.ToString() == "Keyboard"
+                && binding.Input.ToString() == key)
+            .Select(binding => binding.Action).ToArray();
+
+        Assert.Contains("Move" + direction, actions);
+        Assert.Contains("Menu" + direction, actions);
+    }
+
+    [Fact]
     public void StartupFilesLoadAndMenusReferenceAvailableActions()
     {
         string path = AppContext.BaseDirectory;

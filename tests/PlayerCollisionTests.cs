@@ -30,6 +30,17 @@ public sealed class PlayerCollisionTests
     }
 
     [Fact]
+    public void ExistingOverlapCanMoveApartWithoutPassingThroughANewPlayer()
+    {
+        Vector2 start = Vector2.Zero;
+        Vector2 result = PlayerCollision.Move(start, new Vector2(20f, 0f),
+            [new Vector2(1f, 0f), new Vector2(16f, 0f)], Minimum, Maximum);
+        Assert.InRange(result.X, 7.99f, 8.01f);
+        Assert.True(Vector2.Distance(result, new Vector2(16f, 0f))
+            >= PlayerCollision.MinimumSeparation - 0.01f);
+    }
+
+    [Fact]
     public void ControlledAndAiPlayersStayApartDuringPursuitAndBlocking()
     {
         PlayerEntity[] coverage =

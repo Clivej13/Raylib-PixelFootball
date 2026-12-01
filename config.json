@@ -9,6 +9,7 @@
   "LogicalHeight": 720,
   "DrawGameplayDebug": false,
   "ScrollEdgeBuffer": 40,
+  "ScrollScoringLead": 65,
   "HomeKitColor": "Blue",
   "AwayKitColor": "Red"
 }

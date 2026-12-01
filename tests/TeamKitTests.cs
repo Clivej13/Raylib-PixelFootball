@@ -10,12 +10,13 @@ public sealed class TeamKitTests
     public void EachTeamGetsElevenStartersAndItsOwnSideline()
     {
         PlayerSpawn[] field = FieldPopulation.CreateField();
-        PlayerSpawn[] sideline = FieldPopulation.CreateSidelines();
+        PlayerSpawn[] sideline = FieldPopulation.CreateSidelines(TeamRoster.Load(TeamId.Home),
+            TeamRoster.Load(TeamId.Away));
 
         Assert.Equal(11, field.Count(player => player.Team == TeamId.Home));
         Assert.Equal(11, field.Count(player => player.Team == TeamId.Away));
-        Assert.Equal(38, sideline.Count(player => player.Team == TeamId.Home));
-        Assert.Equal(37, sideline.Count(player => player.Team == TeamId.Away));
+        Assert.Equal(42, sideline.Count(player => player.Team == TeamId.Home));
+        Assert.Equal(42, sideline.Count(player => player.Team == TeamId.Away));
     }
 
     public static IEnumerable<object[]> PlayerSheets =>

@@ -1,0 +1,140 @@
+{
+  "Id": "kick-return-double",
+  "Name": "TWO RETURNERS",
+  "PrimaryReturnerIndex": 16,
+  "KickerIndex": 5,
+  "Players": [
+    {
+      "Index": 0,
+      "Assignment": "Coverage",
+      "X": 65,
+      "Y": 145
+    },
+    {
+      "Index": 1,
+      "Assignment": "Coverage",
+      "X": 84,
+      "Y": 145
+    },
+    {
+      "Index": 2,
+      "Assignment": "Coverage",
+      "X": 103,
+      "Y": 145
+    },
+    {
+      "Index": 3,
+      "Assignment": "Coverage",
+      "X": 122,
+      "Y": 145
+    },
+    {
+      "Index": 4,
+      "Assignment": "Coverage",
+      "X": 141,
+      "Y": 145
+    },
+    {
+      "Index": 5,
+      "Assignment": "Coverage",
+      "X": 160,
+      "Y": 150
+    },
+    {
+      "Index": 6,
+      "Assignment": "Coverage",
+      "X": 179,
+      "Y": 145
+    },
+    {
+      "Index": 7,
+      "Assignment": "Coverage",
+      "X": 198,
+      "Y": 145
+    },
+    {
+      "Index": 8,
+      "Assignment": "Coverage",
+      "X": 217,
+      "Y": 145
+    },
+    {
+      "Index": 9,
+      "Assignment": "Coverage",
+      "X": 236,
+      "Y": 145
+    },
+    {
+      "Index": 10,
+      "Assignment": "Coverage",
+      "X": 255,
+      "Y": 145
+    },
+    {
+      "Index": 11,
+      "Assignment": "Blocker",
+      "X": 65,
+      "Y": -28
+    },
+    {
+      "Index": 12,
+      "Assignment": "Blocker",
+      "X": 84,
+      "Y": -28
+    },
+    {
+      "Index": 13,
+      "Assignment": "Blocker",
+      "X": 103,
+      "Y": -28
+    },
+    {
+      "Index": 14,
+      "Assignment": "Blocker",
+      "X": 122,
+      "Y": -28
+    },
+    {
+      "Index": 15,
+      "Assignment": "Blocker",
+      "X": 141,
+      "Y": -28
+    },
+    {
+      "Index": 16,
+      "Assignment": "Returner",
+      "X": 140,
+      "Y": -82
+    },
+    {
+      "Index": 17,
+      "Assignment": "Returner",
+      "X": 180,
+      "Y": -82
+    },
+    {
+      "Index": 18,
+      "Assignment": "Blocker",
+      "X": 198,
+      "Y": -28
+    },
+    {
+      "Index": 19,
+      "Assignment": "Blocker",
+      "X": 217,
+      "Y": -28
+    },
+    {
+      "Index": 20,
+      "Assignment": "Blocker",
+      "X": 236,
+      "Y": -28
+    },
+    {
+      "Index": 21,
+      "Assignment": "Blocker",
+      "X": 255,
+      "Y": -28
+    }
+  ]
+}

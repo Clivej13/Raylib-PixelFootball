@@ -25,9 +25,12 @@ try
     var input = InputConfigLoader.Load(Path.Combine(AppContext.BaseDirectory, "input.json"));
     var menus = MenuConfigLoader.Load(Path.Combine(AppContext.BaseDirectory, "menu.json"));
     _ = ActionProfiles.Weights;
+    _ = PlayCatalog.Current;
+    _ = TeamRoster.Load(TeamId.Home);
+    _ = TeamRoster.Load(TeamId.Away);
     if (args.Contains("--check-config", StringComparer.OrdinalIgnoreCase))
     {
-        Console.WriteLine("Configuration, input, menus, and action weights loaded successfully.");
+        Console.WriteLine("Configuration, input, menus, action weights, plays, and team rosters loaded successfully.");
         return;
     }
     new GameApplication(window, game, input, menus, settings, log).Run();

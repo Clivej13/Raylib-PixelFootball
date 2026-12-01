@@ -17,5 +17,8 @@
     <None Include="../Assets/Sprites/Players/*.png" Link="Assets/Sprites/Players/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../Assets/Sprites/Field/*.png" Link="Assets/Sprites/Field/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../Assets/Sprites/Ball/*.png" Link="Assets/Sprites/Ball/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="../Assets/Sprites/Coin/*.png" Link="Assets/Sprites/Coin/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="../Assets/Sprites/UI/*.png" Link="Assets/Sprites/UI/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="../Assets/Plays/*.json" Link="Assets/Plays/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>
