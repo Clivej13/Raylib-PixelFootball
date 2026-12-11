@@ -46,6 +46,21 @@ internal sealed class KickReturnPlay
     public KickReturnAssignment Assignment(int index) => Player(index).Assignment;
     public Vector2 Spawn(int index) => Player(index).Position;
 
+    public KickReturnPlay WithCoverage(KickCoveragePlay coverage)
+    {
+        ArgumentNullException.ThrowIfNull(coverage);
+        return new KickReturnPlay(new KickReturnPlayFile
+        {
+            Id = $"{coverage.Id}+{Id}",
+            Name = $"{coverage.Name} / {Name}",
+            KickerIndex = coverage.KickerIndex,
+            PrimaryReturnerIndex = PrimaryReturnerIndex,
+            Players = Enumerable.Range(0, FieldPopulation.FieldCount)
+                .Select(index => index < 11 ? coverage.Player(index) : Player(index))
+                .ToArray()
+        });
+    }
+
     private KickReturnPlayer Player(int index)
     {
         if (index is < 0 or >= FieldPopulation.FieldCount)

@@ -96,7 +96,8 @@ internal sealed class KickoffBlocking
 
     public void Update(float deltaTime, Vector2 carrier, float fieldTop, float fieldBottom,
         IReadOnlyList<PlayerEntity> fieldPlayers, PlayerEntity? carrierPlayer = null,
-        bool pursueLooseBall = false, PlayerEntity? controlledPlayer = null)
+        bool pursueLooseBall = false, PlayerEntity? controlledPlayer = null,
+        PlayerEntity? controlledCoveragePlayer = null)
     {
         if (!float.IsFinite(deltaTime) || deltaTime < 0f)
             throw new ArgumentOutOfRangeException(nameof(deltaTime));
@@ -104,26 +105,31 @@ internal sealed class KickoffBlocking
         {
             float step = Math.Min(deltaTime, 0.05f);
             Step(step, carrier, fieldTop, fieldBottom, fieldPlayers, carrierPlayer,
-                pursueLooseBall, controlledPlayer);
+                pursueLooseBall, controlledPlayer, controlledCoveragePlayer);
             deltaTime -= step;
         }
     }
 
     private void Step(float deltaTime, Vector2 carrier, float fieldTop, float fieldBottom,
         IReadOnlyList<PlayerEntity> fieldPlayers, PlayerEntity? carrierPlayer,
-        bool pursueLooseBall, PlayerEntity? controlledPlayer)
+        bool pursueLooseBall, PlayerEntity? controlledPlayer,
+        PlayerEntity? controlledCoveragePlayer)
     {
         foreach (LiveBlock live in _active.Where(live => pursueLooseBall
             || ReferenceEquals(live.Blocker.Player, carrierPlayer)
-            || ReferenceEquals(live.Blocker.Player, controlledPlayer)).ToArray())
+            || ReferenceEquals(live.Blocker.Player, controlledPlayer)
+            || ReferenceEquals(live.Coverage.Player, controlledCoveragePlayer)).ToArray())
         {
             live.Coverage.ReleaseEngagement();
             live.Blocker.ReleaseEngagement();
             _active.Remove(live);
         }
         foreach (CoverageAgent agent in _coverage)
-            agent.Update(deltaTime, carrier, null, fieldTop, fieldBottom, fieldPlayers,
-                pursueLooseBall);
+            if (ReferenceEquals(agent.Player, controlledCoveragePlayer))
+                agent.TickControlled(deltaTime);
+            else
+                agent.Update(deltaTime, carrier, null, fieldTop, fieldBottom,
+                    fieldPlayers, pursueLooseBall);
 
         var reserved = new HashSet<CoverageAgent>();
         foreach (BlockerAgent blocker in _blockers
@@ -133,6 +139,7 @@ internal sealed class KickoffBlocking
         {
             CoverageAgent? threat = pursueLooseBall ? null : _coverage
                 .Where(agent => agent.CanEngage && !reserved.Contains(agent)
+                    && !ReferenceEquals(agent.Player, controlledCoveragePlayer)
                     && !_finishedPairs.Contains((agent, blocker)))
                 .OrderBy(agent => Vector2.DistanceSquared(blocker.Position, agent.Position))
                 .FirstOrDefault();
@@ -190,6 +197,7 @@ internal sealed class KickoffBlocking
                 || ReferenceEquals(blocker.Player, controlledPlayer)) continue;
             CoverageAgent? coverage = _coverage
                 .Where(agent => agent.CanEngage
+                    && !ReferenceEquals(agent.Player, controlledCoveragePlayer)
                     && !_finishedPairs.Contains((agent, blocker))
                     && KickoffPlay.Near(agent.Position, blocker.Position,
                         BlockContest.ContactRadius))

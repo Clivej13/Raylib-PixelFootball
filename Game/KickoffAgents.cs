@@ -28,12 +28,17 @@ internal abstract class KickoffAgent
         _reengageSeconds = 0f;
     }
 
+    public void TickControlled(float deltaTime)
+    {
+        _recoverySeconds = Math.Max(0f, _recoverySeconds - deltaTime);
+        _reengageSeconds = Math.Max(0f, _reengageSeconds - deltaTime);
+    }
+
     public void Update(float deltaTime, Vector2 carrier, KickoffAgent? opponent,
         float fieldTop, float fieldBottom, IReadOnlyList<PlayerEntity> fieldPlayers,
         bool pursueLooseBall = false)
     {
-        _recoverySeconds = Math.Max(0f, _recoverySeconds - deltaTime);
-        _reengageSeconds = Math.Max(0f, _reengageSeconds - deltaTime);
+        TickControlled(deltaTime);
         if (IsEngaged || _recoverySeconds > 0f || Player.IsDowned)
         {
             Player.AnimateInPlace(deltaTime, fieldPlayers);

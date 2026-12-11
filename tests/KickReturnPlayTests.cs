@@ -32,6 +32,27 @@ public sealed class KickReturnPlayTests
         Assert.Equal(PlayerPlayState.Blocking, extraReturner.PlayState);
     }
 
+    [Fact]
+    public void ControlledCoveragePlayerIsNotMovedByCoverageAi()
+    {
+        var controlled = new PlayerEntity(null!, new PlayerSpawn(
+            new Vector2(160f, 0f), 0, 0f, TeamId.Home));
+        var teammate = new PlayerEntity(null!, new PlayerSpawn(
+            new Vector2(140f, 0f), 0, 0f, TeamId.Home));
+        var blocker = new PlayerEntity(null!, new PlayerSpawn(
+            new Vector2(200f, 100f), 4, 0f, TeamId.Away));
+        var blocks = new KickoffBlocking([controlled, teammate], [blocker]);
+        Vector2 controlledStart = controlled.Position;
+        Vector2 teammateStart = teammate.Position;
+
+        blocks.Update(0.05f, new Vector2(160f, 80f), -170f, 350f,
+            [controlled, teammate, blocker],
+            controlledCoveragePlayer: controlled);
+
+        Assert.Equal(controlledStart, controlled.Position);
+        Assert.NotEqual(teammateStart, teammate.Position);
+    }
+
     private static KickReturnPlay Single => PlayCatalog.Current.Slots[0].Play!;
     private static KickReturnPlay Double => PlayCatalog.Current.Slots[1].Play!;
 
@@ -119,7 +140,7 @@ public sealed class KickReturnPlayTests
     {
         var field = new FieldScene(40f);
         field.AttachSprites(null!);
-        field.Reset(Double);
+        field.Reset(Double, KickoffUserRole.Receive);
 
         Assert.Equal(1, field.SelectedReturnerNumber);
         Assert.Equal(Double.Spawn(16), field.ControlledReturnerPosition);
@@ -130,7 +151,7 @@ public sealed class KickReturnPlayTests
         Assert.Equal(1, field.SelectedReturnerNumber);
 
         field.SwitchReturner();
-        field.Reset();
+        field.Reset(Double, KickoffUserRole.Receive);
         Assert.Equal(1, field.SelectedReturnerNumber);
     }
 
@@ -139,7 +160,7 @@ public sealed class KickReturnPlayTests
     {
         var field = new FieldScene(40f);
         field.AttachSprites(null!);
-        field.Reset(Single);
+        field.Reset(Single, KickoffUserRole.Receive);
 
         Assert.False(field.SwitchReturner());
         Assert.Equal(1, field.SelectedReturnerNumber);

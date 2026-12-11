@@ -47,7 +47,7 @@ internal sealed class PostPlayExit
 
     public void Update(float deltaTime, float fieldTop, float fieldBottom,
         IReadOnlyList<PlayerEntity> fieldPlayers, bool openLanes = false,
-        float speedMultiplier = 1f)
+        float speedMultiplier = 1f, PlayerEntity? heldPlayer = null)
     {
         if (!Active) return;
         PlayerEntity[] activePlayers = fieldPlayers
@@ -55,6 +55,11 @@ internal sealed class PostPlayExit
         foreach (var (player, destination) in _departing)
         {
             if (_exited.Contains(player)) continue;
+            if (ReferenceEquals(player, heldPlayer))
+            {
+                player.AnimateInPlace(deltaTime, activePlayers);
+                continue;
+            }
             player.WalkToSideline(destination, deltaTime, fieldTop, fieldBottom,
                 openLanes ? [player] : activePlayers, speedMultiplier);
             if (!player.IsDowned

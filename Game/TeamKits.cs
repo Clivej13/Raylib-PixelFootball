@@ -1,5 +1,5 @@
 using Raylib_cs;
-using RaylibPixelFootball.TwoD;
+using RaylibGameFramework.TwoD;
 
 namespace RaylibPixelFootball.Game;
 

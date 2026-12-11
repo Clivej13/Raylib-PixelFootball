@@ -5,7 +5,7 @@ using RaylibGameFramework.Input;
 using RaylibGameFramework.Logging;
 using RaylibGameFramework.Menus;
 using RaylibPixelFootball.Game;
-using RaylibPixelFootball.TwoD;
+using RaylibGameFramework.TwoD;
 
 namespace RaylibPixelFootball.Application;
 
@@ -23,7 +23,13 @@ public sealed class GameApplication
     private readonly FieldScene _field;
     private readonly PregameSequence _pregame = new();
     private readonly PlaySelection _playSelection = new();
+    private readonly KickoffMatchupSelector _matchupSelector = new();
+    private KickReturnPlay? _selectedMatchupPlay;
+    private ScrimmageMatchup? _scrimmageMatchup;
+    private ScrimmageSpot? _scrimmageSpot;
+    private bool _scrimmageSelectionConfirmed;
     private readonly CoinFlip _coinFlip = new();
+    private KickoffUserRole _selectedKickoffRole = KickoffUserRole.Kick;
     private readonly GameFlow _flow = new();
     private PixelViewport? _viewport;
     private bool _exitRequested;
@@ -76,7 +82,10 @@ public sealed class GameApplication
         _log.Write("INFO", $"Window ready: {Raylib.GetScreenWidth()}x{Raylib.GetScreenHeight()}");
         try
         {
-            using var viewport = new PixelViewport(_gameConfig.LogicalWidth, _gameConfig.LogicalHeight);
+            using var viewport = new PixelViewport(_gameConfig.LogicalWidth, _gameConfig.LogicalHeight)
+            {
+                ClearColor = new Color(19, 46, 36, 255)
+            };
             _viewport = viewport;
             Raylib.BeginDrawing();
             Raylib.ClearBackground(new Color(4, 9, 18, 255));
@@ -88,6 +97,8 @@ public sealed class GameApplication
             _field.AttachSprites(sprites);
             using var ballSprites = new BallSpriteAssets();
             _field.AttachBall(ballSprites);
+            using var kickoffArt = new KickoffControlArtwork();
+            _field.AttachKickoffArtwork(kickoffArt);
             using var playerMarkers = new PlayerMarkerAssets();
             _field.AttachMarkers(playerMarkers);
             using var refereeSprites = new RefereeSpriteAssets();
@@ -97,7 +108,9 @@ public sealed class GameApplication
             _field.AttachCoaches(coachSprites);
             using var playSelectionArtwork = new PlaySelectionArtwork();
             using var coinFlipArtwork = new CoinFlipArtwork();
-            _log.Write("INFO", $"Loaded {PlayerSpriteAssets.Definitions.Length} player sheets and the ball animation sheet");
+            using var kickoffRoleArtwork = new KickoffRoleArtwork();
+            using var scrimmageArtwork = new ScrimmageSelectionArtwork();
+            _log.Write("INFO", "Loaded player, handoff, linemen, ball, and play selection artwork");
             while (!_exitRequested && !Raylib.WindowShouldClose())
             {
                 _input.Update();
@@ -113,8 +126,15 @@ public sealed class GameApplication
                         coinFlipArtwork.Draw(_coinFlip);
                     }
                     else if (_flow.State == GameState.MainMenu
-                        || _flow.IsKickoffSelection)
+                        || _flow.IsKickoffRoleSelection || _flow.IsKickoffSelection)
                         artwork.DrawMenuBackground();
+                    else if (_flow.IsScrimmageSelection)
+                    {
+                        if (_field.HasScrimmagePresentation)
+                            _field.DrawScrimmage();
+                        else
+                            _field.Draw();
+                    }
                     else if (_flow.State == GameState.Pregame)
                     {
                         artwork.DrawPregame(_pregame);
@@ -131,11 +151,25 @@ public sealed class GameApplication
                         }
                     }
                     else if (_flow.IsKickoffLineup) _field.DrawLineup();
+                    else if (_flow.IsScrimmageLineup || _flow.IsScrimmageLive
+                        || _flow.State == GameState.Paused
+                            && _flow.Phase == GamePhase.Scrimmage)
+                        _field.DrawScrimmage();
                     else _field.Draw();
                 }, _flow.UsesGameplayCamera ? _field.CameraTop : 0f,
                     _flow.UsesGameplayCamera ? _field.CameraViewHeight : 180f);
+                if (_flow.IsKickoffRoleSelection)
+                    kickoffRoleArtwork.Draw(_selectedKickoffRole);
+                if (_flow.IsScrimmageSelection)
+                    scrimmageArtwork.Draw(_scrimmageMatchup!,
+                        _scrimmageSelectionConfirmed);
                 if (_flow.IsKickoffSelection)
-                    playSelectionArtwork.Draw(_playSelection);
+                {
+                    if (_selectedKickoffRole == KickoffUserRole.Kick)
+                        playSelectionArtwork.DrawKick(KickCoveragePlay.Current);
+                    else
+                        playSelectionArtwork.Draw(_playSelection, _selectedKickoffRole);
+                }
                 if (_flow.State == GameState.CoinFlip)
                     DrawCoinFlip();
                 if (_flow.State is GameState.MainMenu or GameState.Paused)
@@ -145,7 +179,13 @@ public sealed class GameApplication
                     (_flow.State == GameState.Paused ? _pauseMenu : _mainMenu).Draw();
                 }
                 if (_flow.IsKickoffLive)
+                {
+                    if (_field.CanAimKick)
+                        kickoffArt.DrawMeter(_field.KickPower, _field.KickDirection);
                     DrawKickoffStatus();
+                }
+                if (_flow.IsScrimmageLive || _flow.IsScrimmageLineup)
+                    DrawScrimmageStatus();
                 if (_gameConfig.DrawGameplayDebug)
                     DrawDebug(viewport);
                 Raylib.EndDrawing();
@@ -163,7 +203,12 @@ public sealed class GameApplication
         }
     }
 
-    private string ActiveMenuName => _flow.IsKickoffSelection ? "PlaySelect"
+    private string ActiveMenuName => _flow.IsScrimmageSelection
+            ? "ScrimmagePlaySelect"
+        : _flow.IsKickoffRoleSelection ? "KickOrReceive"
+        : _flow.IsKickoffSelection
+            ? _selectedKickoffRole == KickoffUserRole.Kick
+                ? "KickPlaySelect" : "ReturnPlaySelect"
         : _flow.State == GameState.CoinFlip ? "CoinFlip"
         : _flow.State == GameState.Paused
             ? _pauseMenu.CurrentMenuName : _mainMenu.CurrentMenuName;
@@ -237,14 +282,12 @@ public sealed class GameApplication
                     }
                 }
                 else if (_coinFlip.ReadyToContinue
-                    && _input.WasPressed("MenuConfirm"))
-                {
-                    _playSelection.Reset();
+                    && (_input.WasPressed("MenuConfirm")
+                        || _coinFlip.ShouldAutoContinue))
                     Transition(_flow.BeginKickoff);
-                }
                 break;
             case GameState.Game:
-                if (_flow.IsKickoffSelection)
+                if (_flow.IsKickoffRoleSelection)
                 {
                     if (_input.WasPressed("MenuBack"))
                     {
@@ -253,13 +296,46 @@ public sealed class GameApplication
                     }
                     else
                     {
-                        if (_input.WasPressed("MenuLeft")) _playSelection.Move(-1, 0);
-                        else if (_input.WasPressed("MenuRight")) _playSelection.Move(1, 0);
-                        if (_input.WasPressed("MenuUp")) _playSelection.Move(0, -1);
-                        else if (_input.WasPressed("MenuDown")) _playSelection.Move(0, 1);
-                        if (_input.WasPressed("MenuConfirm") && _playSelection.CanStart)
+                        if (_input.WasPressed("MenuLeft")
+                            || _input.WasPressed("MenuRight"))
+                            _selectedKickoffRole = _selectedKickoffRole
+                                == KickoffUserRole.Kick
+                                ? KickoffUserRole.Receive : KickoffUserRole.Kick;
+                        if (_input.WasPressed("MenuConfirm"))
                         {
-                            _field.BeginLineup(_playSelection.Selected.Play!);
+                            _playSelection.Reset();
+                            _selectedMatchupPlay = null;
+                            Transition(_flow.ChooseKickoffRole);
+                        }
+                    }
+                }
+                else if (_flow.IsKickoffSelection)
+                {
+                    if (_input.WasPressed("MenuBack"))
+                    {
+                        _mainMenu.ReturnToStartMenu();
+                        Transition(_flow.ReturnToMenu);
+                    }
+                    else
+                    {
+                        if (_selectedKickoffRole == KickoffUserRole.Receive)
+                        {
+                            if (_input.WasPressed("MenuLeft")) _playSelection.Move(-1, 0);
+                            else if (_input.WasPressed("MenuRight")) _playSelection.Move(1, 0);
+                            if (_input.WasPressed("MenuUp")) _playSelection.Move(0, -1);
+                            else if (_input.WasPressed("MenuDown")) _playSelection.Move(0, 1);
+                        }
+                        if (_input.WasPressed("MenuConfirm")
+                            && (_selectedKickoffRole == KickoffUserRole.Kick
+                                || _playSelection.CanStart))
+                        {
+                            KickoffMatchup matchup = _matchupSelector.Choose(
+                                _selectedKickoffRole,
+                                _selectedKickoffRole == KickoffUserRole.Receive
+                                    ? _playSelection.Selected.Play : null);
+                            _selectedMatchupPlay = matchup.CombinedPlay;
+                            _log.Write("INFO", $"Kickoff matchup: kick={matchup.Kick.Id}; return={matchup.Return.Id}; player={_selectedKickoffRole}");
+                            _field.BeginLineup(_selectedMatchupPlay);
                             Transition(_flow.StartKickoffLineup);
                         }
                     }
@@ -269,7 +345,7 @@ public sealed class GameApplication
                     _field.UpdateLineup(deltaTime);
                     if (_field.LineupArrived)
                     {
-                        _field.Reset(_playSelection.Selected.Play!);
+                        _field.Reset(_selectedMatchupPlay!, _selectedKickoffRole);
                         Transition(_flow.StartKickoffPlay);
                     }
                 }
@@ -280,14 +356,90 @@ public sealed class GameApplication
                         _pauseMenu.ReturnToStartMenu();
                         Transition(_flow.Pause);
                     }
-                    else if (_field.IsKickoffDead && _field.PostPlayFieldClearComplete
-                        && _input.WasPressed("Kick"))
+                    else
                     {
-                        _playSelection.Reset();
-                        Transition(_flow.ReplayKickoff);
+                        _field.Update(_input, deltaTime);
+                        if (_field.IsKickoffDead
+                            && _field.NextScrimmageSpot is { } spot)
+                        {
+                            _field.UpdateDeadBall(_input, 0f);
+                            TeamId playerTeam = _selectedKickoffRole
+                                == KickoffUserRole.Kick ? TeamId.Home : TeamId.Away;
+                            _scrimmageSpot = spot;
+                            _scrimmageMatchup = new ScrimmageMatchup(
+                                spot.Possession, playerTeam);
+                            _scrimmageSelectionConfirmed = false;
+                            Transition(_flow.BeginScrimmage);
+                        }
+                        else if (_field.IsKickoffDead
+                            && _field.PostPlayFieldClearComplete
+                            && _input.WasPressed("Kick"))
+                        {
+                            _playSelection.Reset();
+                            _selectedMatchupPlay = null;
+                            Transition(_flow.ReplayKickoff);
+                        }
+                    }
+                }
+                else if (_flow.IsScrimmageSelection)
+                {
+                    if (!_field.CanBeginScrimmageLineup)
+                        _field.UpdateDeadBall(_input, deltaTime);
+                    if (_input.WasPressed("MenuBack"))
+                    {
+                        _mainMenu.ReturnToStartMenu();
+                        Transition(_flow.ReturnToMenu);
                     }
                     else
-                        _field.Update(_input, deltaTime);
+                    {
+                        if (_input.WasPressed("MenuConfirm"))
+                            _scrimmageSelectionConfirmed = true;
+                        if (_scrimmageSelectionConfirmed
+                            && _field.CanBeginScrimmageLineup)
+                        {
+                            _scrimmageSpot = new ScrimmageSpot(
+                                _scrimmageMatchup!.OffenseTeam,
+                                _field.ScrimmageSpotPosition);
+                            _field.BeginScrimmageLineup(
+                                _scrimmageMatchup, _scrimmageSpot.Value);
+                            _log.Write("INFO",
+                                $"Scrimmage: offense={_scrimmageMatchup!.OffenseTeam}/{_scrimmageMatchup.OffensePlay.Id}; defense={_scrimmageMatchup.DefenseTeam}/{_scrimmageMatchup.DefensePlay.Id}");
+                            Transition(_flow.StartScrimmageLineup);
+                        }
+                    }
+                }
+                else if (_flow.IsScrimmageLineup)
+                {
+                    _field.UpdateScrimmageLineup(deltaTime);
+                    if (_field.ScrimmageLineupArrived)
+                    {
+                        _field.StartScrimmagePlay();
+                        Transition(_flow.StartScrimmagePlay);
+                    }
+                }
+                else if (_flow.IsScrimmageLive)
+                {
+                    if (_input.WasPressed("Pause"))
+                    {
+                        _pauseMenu.ReturnToStartMenu();
+                        Transition(_flow.Pause);
+                    }
+                    else
+                    {
+                        _field.UpdateScrimmage(_input, deltaTime);
+                        if (_field.ScrimmagePhase == ScrimmagePhase.Dead)
+                        {
+                            _scrimmageSpot = new ScrimmageSpot(
+                                _scrimmageMatchup!.OffenseTeam,
+                                new System.Numerics.Vector2(160f,
+                                    _field.DeadScrimmageSpotPosition.Y));
+                            _scrimmageMatchup = new ScrimmageMatchup(
+                                _scrimmageSpot.Value.Possession,
+                                _scrimmageMatchup.PlayerTeam);
+                            _scrimmageSelectionConfirmed = false;
+                            Transition(_flow.NextScrimmagePlay);
+                        }
+                    }
                 }
                 break;
             case GameState.Paused:
@@ -309,6 +461,11 @@ public sealed class GameApplication
                 _field.BeginWarmups();
                 _pregame.Reset();
                 _coinFlip.Reset();
+                _selectedKickoffRole = KickoffUserRole.Kick;
+                _selectedMatchupPlay = null;
+                _scrimmageMatchup = null;
+                _scrimmageSpot = null;
+                _scrimmageSelectionConfirmed = false;
                 Transition(_flow.StartPregame);
                 break;
             case "Resume":
@@ -480,7 +637,7 @@ public sealed class GameApplication
         string instruction = _coinFlip.Result is null
             ? "LEFT / RIGHT: CALL    ENTER: FLIP    ESC: BACK"
             : _coinFlip.ReadyToContinue
-                ? "ENTER: SELECT KICK RETURN    ESC: BACK"
+                ? "KICK OR RECEIVE NEXT    ENTER: CONTINUE    ESC: BACK"
                 : "WAIT FOR THE COIN";
         Center(instruction, height - bandHeight + detailSize + 15,
             Math.Max(11, (int)MathF.Round(15f * scale)), Color.Yellow);
@@ -494,6 +651,22 @@ public sealed class GameApplication
         Raylib.DrawText(_field.KickoffStatus, 16, y + 4, 16, Color.White);
         if (_field.CanSwitchReturner)
             Raylib.DrawText($"{DebugBinding("SwitchReturner")}: SWITCH RETURNER {_field.SelectedReturnerNumber}/{_field.AssignedReturnerCount}",
+                16, y + 21, 12, Color.Yellow);
+        else if (_field.CanSwitchCoveragePlayer)
+            Raylib.DrawText($"{DebugBinding("SwitchReturner")}: SWITCH TO NEAREST COVERAGE PLAYER",
+                16, y + 21, 12, Color.Yellow);
+    }
+
+    private void DrawScrimmageStatus()
+    {
+        int width = Math.Min(Raylib.GetScreenWidth() - 16, 560);
+        int y = Raylib.GetScreenHeight() - 44;
+        Raylib.DrawRectangle(8, y, width, 36,
+            new Color(3, 10, 17, 220));
+        Raylib.DrawText(_field.ScrimmageStatus, 16, y + 4, 15, Color.White);
+        if (_field.ScrimmagePhase == ScrimmagePhase.Run
+            && _scrimmageMatchup?.PlayerSide == FormationSide.Defense)
+            Raylib.DrawText("E: NEAREST DEFENDER    B: BULL RUSH",
                 16, y + 21, 12, Color.Yellow);
     }
 
@@ -525,7 +698,9 @@ public sealed class GameApplication
             string detail = _flow.State == GameState.Pregame
                 ? $"Intro: {_pregame.Stage} {_pregame.Elapsed:0.0}/{PregameSequence.TotalSeconds:0.0}s"
                 : _flow.IsKickoffSelection
-                    ? $"Play: {_playSelection.Selected.Name} ({(_playSelection.CanStart ? "ready" : "upcoming")})"
+                    ? _selectedKickoffRole == KickoffUserRole.Kick
+                        ? $"Play: {KickCoveragePlay.Current.Name} (ready)"
+                        : $"Play: {_playSelection.Selected.Name} ({(_playSelection.CanStart ? "ready" : "upcoming")})"
                     : $"Menu: {ActiveMenuName}";
             Raylib.DrawText(detail, 16, 102, 18, Color.White);
             Raylib.DrawText($"Roster: {_field.RosterPlayerCount}  Field: {_field.FieldPlayerCount}  Sidelines: {_field.SidelinePlayerCount}  Coaches: {_field.CoachCount}",
@@ -539,19 +714,40 @@ public sealed class GameApplication
     private void DrawDebugBindings()
     {
         (string Action, string Label)[] actions =
-        [
-            ("MoveUp", "Move Up"), ("MoveDown", "Move Down"),
-            ("MoveLeft", "Move Left"), ("MoveRight", "Move Right"),
-            ("Throw", "Throw"), ("CatchStationary", "Catch Still"),
-            ("CatchRac", "Catch & Run"), ("SwitchReturner", "Switch Returner"),
-            ("CatchHigh", "Catch High"),
-            ("CatchDive", "Catch Dive"), ("Kick", "Kick"),
-            ("BullRush", "Bull Rush"), ("Engage", "Engage"),
-            ("BlockLoss", "Block Loss"), ("Pause", "Pause"),
-            ("ToggleDebug", "Debug")
-        ];
-        const int rows = 9;
-        Raylib.DrawRectangle(8, 180, Math.Min(624, Raylib.GetScreenWidth() - 16), 143,
+            _flow.Phase == GamePhase.Scrimmage
+            ? _scrimmageMatchup?.PlayerSide == FormationSide.Offense
+                ? [
+                    ("MoveUp", "Move Up"), ("MoveDown", "Move Down"),
+                    ("MoveLeft", "Move Left"), ("MoveRight", "Move Right"),
+                    ("Kick", "Snap"), ("Pause", "Pause"),
+                    ("ToggleDebug", "Debug")
+                ]
+                : [
+                    ("MoveUp", "Move Up"), ("MoveDown", "Move Down"),
+                    ("MoveLeft", "Move Left"), ("MoveRight", "Move Right"),
+                    ("SwitchReturner", "Nearest Defender"),
+                    ("BullRush", "Bull Rush"), ("Kick", "Snap"),
+                    ("Pause", "Pause"), ("ToggleDebug", "Debug")
+                ]
+            : _field.UserRole == KickoffUserRole.Kick
+            ? [
+                ("MoveUp", "Move Up"), ("MoveDown", "Move Down"),
+                ("MoveLeft", _field.CanAimKick ? "Aim Left" : "Move Left"),
+                ("MoveRight", _field.CanAimKick ? "Aim Right" : "Move Right"),
+                ("SwitchReturner", "Nearest Cover"),
+                ("BullRush", "Bull Rush"), ("Kick", "Kick / Replay"),
+                ("Pause", "Pause"), ("ToggleDebug", "Debug")
+            ]
+            : [
+                ("MoveUp", "Move Up"), ("MoveDown", "Move Down"),
+                ("MoveLeft", "Move Left"), ("MoveRight", "Move Right"),
+                ("SwitchReturner", "Switch Returner"),
+                ("CatchStationary", "Catch Still"),
+                ("CatchRac", "Catch & Run"), ("Pause", "Pause"),
+                ("ToggleDebug", "Debug")
+            ];
+        const int rows = 5;
+        Raylib.DrawRectangle(8, 180, Math.Min(624, Raylib.GetScreenWidth() - 16), 104,
             new Color(3, 10, 17, 220));
         Raylib.DrawText("CONTROLS  KEYBOARD / CONTROLLER", 16, 184, 14, Color.White);
         for (int index = 0; index < actions.Length; index++)

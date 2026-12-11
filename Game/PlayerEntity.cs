@@ -1,5 +1,5 @@
 using System.Numerics;
-using RaylibPixelFootball.TwoD;
+using RaylibGameFramework.TwoD;
 
 namespace RaylibPixelFootball.Game;
 

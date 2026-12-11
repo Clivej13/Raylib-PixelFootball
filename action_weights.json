@@ -185,7 +185,6 @@
     "BounceCatchRadius": 3.5,
     "ArcHeight": 24.0,
     "SpiralFrameSeconds": 0.06,
-    "LooseBallTimeoutSeconds": 8.0,
     "LandingSpreadX": 18,
     "AimLaneOffset": 55,
     "MinimumTargetYards": 55,

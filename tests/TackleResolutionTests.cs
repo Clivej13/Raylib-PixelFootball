@@ -1,5 +1,5 @@
 using RaylibPixelFootball.Game;
-using RaylibPixelFootball.TwoD;
+using RaylibGameFramework.TwoD;
 using Xunit;
 
 namespace RaylibPixelFootball.Tests;
