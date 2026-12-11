@@ -33,7 +33,6 @@ internal sealed class KickoffPlay
     private bool _bounceInProgress;
     private int _bounceCount;
     private float _elapsed;
-    private float _looseTime;
     private int _bounceStartFrame = 16;
 
     public KickoffPlay(ActionResolver? resolver = null, ActionConfig? catchProfile = null,
@@ -106,7 +105,7 @@ internal sealed class KickoffPlay
             "UNSECURED  |  Protect the ball",
         KickoffPhase.Return when _possession.State == BallPossessionState.SecuringPossession =>
             "SECURING  |  Finish the catch",
-        KickoffPhase.Return => "RETURN  |  Run toward the scoring end zone",
+        KickoffPhase.Return => "RETURN  |  Coverage chasing the carrier",
         KickoffPhase.Dead when EndReason == KickoffEndReason.OutOfBounds =>
             "OUT OF BOUNDS  |  Press K to choose next play",
         KickoffPhase.Dead when EndReason == KickoffEndReason.EndZone =>
@@ -155,6 +154,34 @@ internal sealed class KickoffPlay
         BeginAt(kicker, intended, intent.Lane, attributes, endLine, direction);
     }
 
+    public void BeginPlayerKick(Vector2 kicker, Vector2 returner,
+        float direction, float power, PlayerAttributes? attributes = null,
+        float fieldTop = -170f, float fieldBottom = 350f)
+    {
+        if (!float.IsFinite(direction) || direction is < -1f or > 1f)
+            throw new ArgumentOutOfRangeException(nameof(direction));
+        if (!float.IsFinite(power) || power is < 0f or > 1f)
+            throw new ArgumentOutOfRangeException(nameof(power));
+        int kickDirection = Math.Sign(returner.Y - kicker.Y);
+        if (kickDirection == 0)
+            throw new ArgumentException("Kicker and returner must be at different field depths.");
+        float endLine = kickDirection < 0 ? fieldTop : fieldBottom;
+        KickoffWeights weights = ActionProfiles.Weights.Kickoff;
+        float maximumYards = MathF.Abs(endLine - kicker.Y)
+            / PlayerEntity.WorldUnitsPerYard + weights.TouchbackOvershootYards;
+        float minimumYards = weights.MinimumShortTargetYards;
+        float distanceYards = minimumYards
+            + (maximumYards - minimumYards) * power;
+        float fieldCenter = (FieldPlayBounds.LeftSideline
+            + FieldPlayBounds.RightSideline) / 2f;
+        Vector2 intended = new(
+            fieldCenter + direction * weights.AimLaneOffset,
+            kicker.Y + kickDirection * distanceYards * PlayerEntity.WorldUnitsPerYard);
+        KickAim lane = direction < -0.33f ? KickAim.Left
+            : direction > 0.33f ? KickAim.Right : KickAim.Center;
+        BeginAt(kicker, intended, lane, attributes, endLine, kickDirection);
+    }
+
     private void BeginAt(Vector2 kicker, Vector2 intended, KickAim lane,
         PlayerAttributes? attributes, float receivingEndLineY, int direction)
     {
@@ -182,7 +209,6 @@ internal sealed class KickoffPlay
         LastCatchPlayerId = null;
         EndReason = KickoffEndReason.None;
         _elapsed = 0f;
-        _looseTime = 0f;
         _bounceStartFrame = 16;
         _bounceOrigin = _landing;
         _bounceTarget = _landing;
@@ -294,15 +320,9 @@ internal sealed class KickoffPlay
                     Phase = KickoffPhase.Dead;
                 break;
             case KickoffPhase.Loose:
-                _looseTime += deltaTime;
                 if (_possession.CanAttemptCatch
                     && ClosestCandidate(candidates, BallPosition, BounceCatchRadius) is { } looseCatcher)
                     AttemptCatch(looseCatcher);
-                else if (_looseTime >= ActionProfiles.Weights.Kickoff.LooseBallTimeoutSeconds)
-                {
-                    _possession.MarkDead(BallDeadReason.EndOfPlay);
-                    Phase = KickoffPhase.Dead;
-                }
                 break;
             case KickoffPhase.Return:
                 Vector2 carrierPosition = returner;
@@ -430,7 +450,6 @@ internal sealed class KickoffPlay
             throw new InvalidOperationException("Only a carrier can fumble.");
         _possession.LosePossession(position);
         BallPosition = position;
-        _looseTime = 0f;
         Phase = KickoffPhase.Loose;
     }
 

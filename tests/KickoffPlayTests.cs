@@ -33,13 +33,14 @@ public sealed class KickoffPlayTests
     }
 
     [Fact]
-    public void FieldSceneStartsCpuKickWithoutWaitingForPlayerInput()
+    public void FieldSceneWaitsForPlayerKickBeforeRunup()
     {
         var field = new FieldScene(40f);
         field.AttachSprites(null!);
         field.Reset();
+        Assert.True(field.CanAimKick);
         Assert.Equal(KickoffPhase.Windup.ToString(), field.KickoffPhaseName);
-        Assert.Contains("running up", field.KickoffStatus);
+        Assert.Contains("Aim and time", field.KickoffStatus);
         Vector2 kickSpot = PlayCatalog.Current.DefaultPlay.Spawn(
             PlayCatalog.Current.DefaultPlay.KickerIndex);
         Assert.True(field.KickerPosition.Y > kickSpot.Y);
@@ -47,6 +48,9 @@ public sealed class KickoffPlayTests
             field.KickoffBallPosition);
         Assert.Equal(BallPossessionState.Placed, field.KickoffBallState);
 
+        Assert.True(field.StartPlayerKick());
+        Assert.False(field.CanAimKick);
+        Assert.False(field.StartPlayerKick());
         field.Update(null!, KickoffRunup.DurationSeconds / 2f);
         Assert.Equal(PlayerAnimationKind.Run, field.KickerAnimation);
         Assert.Contains("running up", field.KickoffStatus);
@@ -55,6 +59,67 @@ public sealed class KickoffPlayTests
         Assert.Equal(PlayerAnimationKind.Kick, field.KickerAnimation);
         Assert.Equal(BallPossessionState.Placed, field.KickoffBallState);
         Assert.Contains("winding up", field.KickoffStatus);
+    }
+
+    [Fact]
+    public void ReceivingTeamChasesThePlayerKickWithoutReturnerInput()
+    {
+        var field = new FieldScene(40f);
+        field.AttachSprites(null!);
+        field.Reset();
+        Vector2 start = field.ControlledReturnerPosition;
+        Assert.True(field.StartPlayerKick());
+        field.Update(null!, KickoffRunup.DurationSeconds);
+        for (int frame = 0; frame < 30; frame++)
+            field.Update(null!, 0.05f);
+        Assert.NotEqual(start, field.ControlledReturnerPosition);
+    }
+
+    [Fact]
+    public void ReceiveModeStartsCpuKickAndCanSwitchBeforeCatch()
+    {
+        var field = new FieldScene(40f);
+        field.AttachSprites(null!);
+        KickReturnPlay doubleReturn = PlayCatalog.Current.Slots[1].Play!;
+        field.Reset(doubleReturn, KickoffUserRole.Receive);
+
+        Assert.Equal(KickoffUserRole.Receive, field.UserRole);
+        Assert.False(field.CanAimKick);
+        Assert.False(field.StartPlayerKick());
+        Assert.True(field.CanSwitchReturner);
+        Assert.True(field.SwitchReturner());
+        Assert.Equal(2, field.SelectedReturnerNumber);
+        field.Update(null!, KickoffRunup.DurationSeconds);
+        Assert.Equal(PlayerAnimationKind.Kick, field.KickerAnimation);
+    }
+
+    [Fact]
+    public void KickModeSwitchesFromKickerToAnotherCoveragePlayer()
+    {
+        var field = new FieldScene(40f);
+        field.AttachSprites(null!);
+        field.Reset();
+        Assert.False(field.CanSwitchCoveragePlayer);
+        Assert.True(field.StartPlayerKick());
+        field.Update(null!, KickoffRunup.DurationSeconds);
+        field.Update(null!, KickoffPlay.WindupSeconds);
+
+        Assert.True(field.CanSwitchCoveragePlayer);
+        Vector2 kicker = field.ControlledCoveragePosition;
+        Assert.False(field.SwitchCoveragePlayer());
+        Assert.Equal(kicker, field.ControlledCoveragePosition);
+        bool switched = false;
+        for (int frame = 0; frame < 40 && !switched; frame++)
+        {
+            field.Update(null!, 0.05f);
+            switched = field.SwitchCoveragePlayer();
+        }
+        Assert.True(switched);
+        Assert.NotEqual(kicker, field.ControlledCoveragePosition);
+        Vector2 nearest = field.ControlledCoveragePosition;
+        Assert.False(field.SwitchCoveragePlayer());
+        Assert.Equal(nearest, field.ControlledCoveragePosition);
+        Assert.False(field.CanSwitchReturner);
     }
 
     [Fact]
@@ -74,6 +139,45 @@ public sealed class KickoffPlayTests
         Assert.Equal(Kicker, runup.Update(KickoffRunup.DurationSeconds / 2f));
         Assert.Equal(Kicker, runup.ContactPosition);
         Assert.True(runup.Complete);
+    }
+
+    [Fact]
+    public void TimedKickLocksAimAndPowerForTheRunup()
+    {
+        var control = new KickoffControl();
+        control.Update(0.45f, 1f);
+        Assert.InRange(control.Direction, 0.674f, 0.676f);
+        Assert.InRange(control.Power, 0.499f, 0.501f);
+
+        PlayerKick kick = control.Kick();
+        control.Update(1f, -1f);
+        Assert.Equal(kick.Direction, control.Direction);
+        Assert.Equal(kick.Power, control.Power);
+        Assert.True(control.Kicked);
+        Assert.Throws<InvalidOperationException>(() => control.Kick());
+
+        control.Reset();
+        Assert.False(control.Kicked);
+        Assert.Equal(0f, control.Direction);
+        Assert.Equal(0f, control.Power);
+    }
+
+    [Fact]
+    public void PlayerAimAndPowerSetTheKickTarget()
+    {
+        var shortKick = new KickoffPlay(kickRandom:
+            new ScriptedActionRandom(0, 0));
+        shortKick.BeginPlayerKick(Kicker, Returner, -1f, 0f);
+        Assert.Equal(KickAim.Left, shortKick.Aim);
+        Assert.Equal(105f, shortKick.IntendedLandingPosition.X);
+        Assert.InRange(shortKick.IntendedDistanceYards, 39.999f, 40.001f);
+
+        var deepKick = new KickoffPlay(kickRandom:
+            new ScriptedActionRandom(0, 0));
+        deepKick.BeginPlayerKick(Kicker, Returner, 1f, 1f);
+        Assert.Equal(KickAim.Right, deepKick.Aim);
+        Assert.Equal(215f, deepKick.IntendedLandingPosition.X);
+        Assert.True(deepKick.IntendedLandingPosition.Y < -170f);
     }
 
     [Theory]
@@ -105,6 +209,18 @@ public sealed class KickoffPlayTests
         play.Update(KickoffPlay.WindupSeconds, Returner);
         Assert.Equal(KickoffPhase.Flight, play.Phase);
         Assert.Equal(BallPossessionState.InFlight, play.Ball.State);
+    }
+
+    [Fact]
+    public void InboundsLooseKickStaysLiveUntilRecovery()
+    {
+        var play = new KickoffPlay();
+        play.Begin(Kicker, Returner);
+        play.Update(15f, Returner, []);
+        Assert.Equal(KickoffPhase.Loose, play.Phase);
+        Assert.Equal(BallPossessionState.LooseBall, play.Ball.State);
+        play.Update(15f, Returner, []);
+        Assert.Equal(KickoffPhase.Loose, play.Phase);
     }
 
     [Fact]

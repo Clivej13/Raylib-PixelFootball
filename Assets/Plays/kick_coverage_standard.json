@@ -1,0 +1,18 @@
+{
+  "Id": "kick-coverage-standard",
+  "Name": "STANDARD COVERAGE",
+  "KickerIndex": 5,
+  "Players": [
+    { "Index": 0, "Assignment": "Coverage", "X": 65, "Y": 140 },
+    { "Index": 1, "Assignment": "Coverage", "X": 84, "Y": 142 },
+    { "Index": 2, "Assignment": "Coverage", "X": 103, "Y": 144 },
+    { "Index": 3, "Assignment": "Coverage", "X": 122, "Y": 146 },
+    { "Index": 4, "Assignment": "Coverage", "X": 141, "Y": 148 },
+    { "Index": 5, "Assignment": "Coverage", "X": 160, "Y": 150 },
+    { "Index": 6, "Assignment": "Coverage", "X": 179, "Y": 148 },
+    { "Index": 7, "Assignment": "Coverage", "X": 198, "Y": 146 },
+    { "Index": 8, "Assignment": "Coverage", "X": 217, "Y": 144 },
+    { "Index": 9, "Assignment": "Coverage", "X": 236, "Y": 142 },
+    { "Index": 10, "Assignment": "Coverage", "X": 255, "Y": 140 }
+  ]
+}

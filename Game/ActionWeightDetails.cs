@@ -108,7 +108,6 @@ internal sealed class KickoffWeights
     public required float BounceCatchRadius { get; init; }
     public required float ArcHeight { get; init; }
     public required float SpiralFrameSeconds { get; init; }
-    public required float LooseBallTimeoutSeconds { get; init; }
     public required int LandingSpreadX { get; init; }
     public required int AimLaneOffset { get; init; }
     public required int MinimumTargetYards { get; init; }
@@ -138,7 +137,6 @@ internal sealed class KickoffWeights
             || BounceCatchRadius > CatchRadius
             || !float.IsFinite(ArcHeight) || ArcHeight < 0f
             || !float.IsFinite(SpiralFrameSeconds) || SpiralFrameSeconds <= 0f
-            || !float.IsFinite(LooseBallTimeoutSeconds) || LooseBallTimeoutSeconds <= 0f
             || LandingSpreadX < 0 || AimLaneOffset <= LandingSpreadX
             || MinimumTargetYards <= 0 || MaximumTargetYards < MinimumTargetYards
             || MinimumShortTargetYards <= 0

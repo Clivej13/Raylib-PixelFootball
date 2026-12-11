@@ -4,7 +4,7 @@ namespace RaylibPixelFootball.Game;
 
 internal enum PostPlaySpotStage { Inactive, Approach, Throw, Carry, Complete }
 
-// Lets an official collect the dead ball before the roster walks off.
+// Lets an official collect the dead ball while the roster walks off.
 internal sealed class PostPlaySpot
 {
     private const float ThrowSeconds = 0.45f;
@@ -27,12 +27,13 @@ internal sealed class PostPlaySpot
         ? 8 + Math.Min(7, (int)(_elapsed / 0.06f)) : 0;
 
     public void Begin(PlayerEntity? thrower, Vector2 deadBall,
-        RefereeCrew crew, float fieldTop, float fieldBottom)
+        RefereeCrew crew, float fieldTop, float fieldBottom,
+        Vector2? requestedSpot = null)
     {
         if (Active) throw new InvalidOperationException("Ball spotting is already active.");
         _crew = crew;
         _thrower = thrower;
-        _spot = new Vector2(160f, Math.Clamp(deadBall.Y,
+        _spot = new Vector2(160f, Math.Clamp((requestedSpot ?? deadBall).Y,
             fieldTop + FieldPlayBounds.EndZoneInset,
             fieldBottom - FieldPlayBounds.EndZoneInset));
         Vector2 approach = thrower is null ? deadBall

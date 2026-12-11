@@ -3,28 +3,48 @@ using RaylibPixelFootball.Game;
 namespace RaylibPixelFootball.Application;
 
 internal enum GameState { MainMenu, Pregame, CoinFlip, Game, Paused }
-internal enum GamePhase { Kickoff }
-internal enum KickoffState { PlaySelection, Lineup, Live }
+internal enum GamePhase { Kickoff, Scrimmage }
+internal enum KickoffState { RoleSelection, PlaySelection, Lineup, Live }
+internal enum ScrimmageState { PlaySelection, Lineup, Live }
 
 // Owns the match-level states; play selection and live play belong to kickoff.
 internal sealed class GameFlow
 {
     public GameState State { get; private set; } = GameState.MainMenu;
     public GamePhase Phase { get; private set; } = GamePhase.Kickoff;
-    public KickoffState Kickoff { get; private set; } = KickoffState.PlaySelection;
+    public KickoffState Kickoff { get; private set; } = KickoffState.RoleSelection;
+    public ScrimmageState Scrimmage { get; private set; } = ScrimmageState.PlaySelection;
+    public bool IsScrimmageSelection => State == GameState.Game
+        && Phase == GamePhase.Scrimmage
+        && Scrimmage == ScrimmageState.PlaySelection;
+    public bool IsScrimmageLineup => State == GameState.Game
+        && Phase == GamePhase.Scrimmage
+        && Scrimmage == ScrimmageState.Lineup;
+    public bool IsScrimmageLive => State == GameState.Game
+        && Phase == GamePhase.Scrimmage
+        && Scrimmage == ScrimmageState.Live;
+    public bool IsKickoffRoleSelection => State == GameState.Game
+        && Phase == GamePhase.Kickoff && Kickoff == KickoffState.RoleSelection;
     public bool IsKickoffSelection => State == GameState.Game
         && Phase == GamePhase.Kickoff && Kickoff == KickoffState.PlaySelection;
     public bool IsKickoffLineup => State == GameState.Game
         && Phase == GamePhase.Kickoff && Kickoff == KickoffState.Lineup;
     public bool IsKickoffLive => State == GameState.Game
         && Phase == GamePhase.Kickoff && Kickoff == KickoffState.Live;
-    public bool UsesGameplayCamera => IsKickoffLive || State == GameState.Paused
-        && Phase == GamePhase.Kickoff && Kickoff == KickoffState.Live;
-    public bool IsFieldVisible => IsKickoffLineup || UsesGameplayCamera;
+    public bool UsesGameplayCamera => IsKickoffLive || IsScrimmageSelection
+        || IsScrimmageLineup
+        || IsScrimmageLive
+        || State == GameState.Paused
+            && (Phase == GamePhase.Kickoff && Kickoff == KickoffState.Live
+                || Phase == GamePhase.Scrimmage
+                    && Scrimmage == ScrimmageState.Live);
+    public bool IsFieldVisible => IsKickoffLineup || IsScrimmageLineup
+        || UsesGameplayCamera;
 
     public void StartPregame()
     {
-        Kickoff = KickoffState.PlaySelection;
+        Kickoff = KickoffState.RoleSelection;
+        Scrimmage = ScrimmageState.PlaySelection;
         Phase = GamePhase.Kickoff;
         State = GameState.Pregame;
     }
@@ -39,8 +59,15 @@ internal sealed class GameFlow
     {
         Require(GameState.CoinFlip);
         Phase = GamePhase.Kickoff;
-        Kickoff = KickoffState.PlaySelection;
+        Kickoff = KickoffState.RoleSelection;
         State = GameState.Game;
+    }
+
+    public void ChooseKickoffRole()
+    {
+        if (!IsKickoffRoleSelection)
+            throw new InvalidOperationException("Choose a kickoff role first.");
+        Kickoff = KickoffState.PlaySelection;
     }
 
     public void StartKickoffLineup()
@@ -61,12 +88,41 @@ internal sealed class GameFlow
     {
         if (!IsKickoffLive)
             throw new InvalidOperationException("Only a live kickoff can be replayed.");
-        Kickoff = KickoffState.PlaySelection;
+        Kickoff = KickoffState.RoleSelection;
+    }
+
+    public void BeginScrimmage()
+    {
+        if (!IsKickoffLive)
+            throw new InvalidOperationException("The kickoff must finish before scrimmage.");
+        Phase = GamePhase.Scrimmage;
+        Scrimmage = ScrimmageState.PlaySelection;
+    }
+
+    public void StartScrimmageLineup()
+    {
+        if (!IsScrimmageSelection)
+            throw new InvalidOperationException("Select a scrimmage play first.");
+        Scrimmage = ScrimmageState.Lineup;
+    }
+
+    public void StartScrimmagePlay()
+    {
+        if (!IsScrimmageLineup)
+            throw new InvalidOperationException("The scrimmage lineup must arrive first.");
+        Scrimmage = ScrimmageState.Live;
+    }
+
+    public void NextScrimmagePlay()
+    {
+        if (!IsScrimmageLive)
+            throw new InvalidOperationException("Finish the live play first.");
+        Scrimmage = ScrimmageState.PlaySelection;
     }
 
     public void Pause()
     {
-        if (!IsKickoffLive)
+        if (!IsKickoffLive && !IsScrimmageLive)
             throw new InvalidOperationException("Only live gameplay can be paused.");
         State = GameState.Paused;
     }
@@ -80,7 +136,9 @@ internal sealed class GameFlow
     public void ReturnToMenu()
     {
         State = GameState.MainMenu;
-        Kickoff = KickoffState.PlaySelection;
+        Phase = GamePhase.Kickoff;
+        Kickoff = KickoffState.RoleSelection;
+        Scrimmage = ScrimmageState.PlaySelection;
     }
 
     private void Require(GameState state)
@@ -101,10 +159,14 @@ internal sealed class CoinFlip
     public CoinFlip(Random? random = null) => _random = random ?? Random.Shared;
 
     public const float TossSeconds = 1.2f;
+    public const float ResultHoldSeconds = 1.5f;
     public CoinSide Call { get; private set; } = CoinSide.Heads;
     public CoinSide? Result { get; private set; }
     public float TossElapsed { get; private set; }
+    public float ResultShownElapsed { get; private set; }
     public bool ReadyToContinue => Result is not null && TossElapsed >= TossSeconds;
+    public bool ShouldAutoContinue => ReadyToContinue
+        && ResultShownElapsed >= ResultHoldSeconds;
     public CoinSide VisibleSide => Result is null ? Call
         : ReadyToContinue ? Result.Value
         : (int)(TossElapsed / 0.1f) % 2 == 0 ? CoinSide.Heads : CoinSide.Tails;
@@ -122,14 +184,18 @@ internal sealed class CoinFlip
             throw new InvalidOperationException("The coin has already been flipped.");
         Result = _random.Next(2) == 0 ? CoinSide.Heads : CoinSide.Tails;
         TossElapsed = 0f;
+        ResultShownElapsed = 0f;
     }
 
     public void Update(float deltaTime)
     {
         if (!float.IsFinite(deltaTime) || deltaTime < 0f)
             throw new ArgumentOutOfRangeException(nameof(deltaTime));
-        if (Result is not null)
-            TossElapsed = Math.Min(TossSeconds, TossElapsed + deltaTime);
+        if (Result is null) return;
+        float timeToResult = Math.Max(0f, TossSeconds - TossElapsed);
+        TossElapsed = Math.Min(TossSeconds, TossElapsed + deltaTime);
+        if (ReadyToContinue)
+            ResultShownElapsed += Math.Max(0f, deltaTime - timeToResult);
     }
 
     public void Reset()
@@ -137,5 +203,6 @@ internal sealed class CoinFlip
         Call = CoinSide.Heads;
         Result = null;
         TossElapsed = 0f;
+        ResultShownElapsed = 0f;
     }
 }

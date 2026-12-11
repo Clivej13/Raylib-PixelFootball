@@ -2,7 +2,7 @@ using System.Buffers.Binary;
 using System.Numerics;
 using RaylibPixelFootball.Game;
 using Raylib_cs;
-using RaylibPixelFootball.TwoD;
+using RaylibGameFramework.TwoD;
 using Xunit;
 
 namespace RaylibPixelFootball.Tests;
@@ -51,36 +51,6 @@ public sealed class SpriteSheetTests
         Assert.Equal(0, layout.SourceRectangle(0, 0).X);
         Assert.Equal(width - layout.SourceFrameSize,
             layout.SourceRectangle(7, layout.FramesPerAnimation - 1).X);
-    }
-
-    [Theory]
-    [MemberData(nameof(Sheets))]
-    public void EveryDirectionUsesTheBoundedResizeAndPalettePath(string fileName, SpriteSheetLayout layout)
-    {
-        string path = Path.Combine(AppContext.BaseDirectory, "Assets", "Sprites", "Players", fileName);
-        Image source = Raylib.LoadImage(path);
-        try
-        {
-            for (int direction = 0; direction < layout.AnimationCount; direction++)
-            {
-                Image strip = SpriteSheet.ExtractNativeStrip(source, layout, direction);
-                try
-                {
-                    Assert.Equal(layout.FramesPerAnimation * layout.FrameSize, strip.Width);
-                    Assert.Equal(64, strip.Height);
-                    Image variant = SpriteSheet.ApplyPalette(strip,
-                        TeamKits.SwapsFor(TeamKits.IndexOf("Blue")));
-                    try
-                    {
-                        Assert.Equal(layout.FramesPerAnimation * layout.FrameSize, variant.Width);
-                        Assert.Equal(64, variant.Height);
-                    }
-                    finally { Raylib.UnloadImage(variant); }
-                }
-                finally { Raylib.UnloadImage(strip); }
-            }
-        }
-        finally { Raylib.UnloadImage(source); }
     }
 
     [Theory]

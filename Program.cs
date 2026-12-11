@@ -26,8 +26,11 @@ try
     var menus = MenuConfigLoader.Load(Path.Combine(AppContext.BaseDirectory, "menu.json"));
     _ = ActionProfiles.Weights;
     _ = PlayCatalog.Current;
+    _ = KickCoveragePlay.Current;
     _ = TeamRoster.Load(TeamId.Home);
     _ = TeamRoster.Load(TeamId.Away);
+    _ = TeamPlaybook.ForTeam(TeamId.Home);
+    _ = TeamPlaybook.ForTeam(TeamId.Away);
     if (args.Contains("--check-config", StringComparer.OrdinalIgnoreCase))
     {
         Console.WriteLine("Configuration, input, menus, action weights, plays, and team rosters loaded successfully.");

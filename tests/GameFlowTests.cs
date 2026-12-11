@@ -20,9 +20,12 @@ public sealed class GameFlowTests
         flow.BeginKickoff();
         Assert.Equal(GameState.Game, flow.State);
         Assert.Equal(GamePhase.Kickoff, flow.Phase);
-        Assert.True(flow.IsKickoffSelection);
+        Assert.True(flow.IsKickoffRoleSelection);
         Assert.False(flow.IsFieldVisible);
 
+        Assert.Throws<InvalidOperationException>(flow.StartKickoffLineup);
+        flow.ChooseKickoffRole();
+        Assert.True(flow.IsKickoffSelection);
         Assert.Throws<InvalidOperationException>(flow.StartKickoffPlay);
         flow.StartKickoffLineup();
         Assert.True(flow.IsKickoffLineup);
@@ -38,6 +41,8 @@ public sealed class GameFlowTests
         flow.Resume();
         Assert.True(flow.IsKickoffLive);
         flow.ReplayKickoff();
+        Assert.True(flow.IsKickoffRoleSelection);
+        flow.ChooseKickoffRole();
         Assert.True(flow.IsKickoffSelection);
         flow.ReturnToMenu();
         Assert.Equal(GameState.MainMenu, flow.State);
@@ -60,8 +65,14 @@ public sealed class GameFlowTests
         Assert.False(first.ReadyToContinue);
         first.Update(CoinFlip.TossSeconds / 2f);
         Assert.True(first.ReadyToContinue);
+        Assert.False(first.ShouldAutoContinue);
         Assert.Equal(first.Result, first.VisibleSide);
+        first.Update(CoinFlip.ResultHoldSeconds - 0.01f);
+        Assert.False(first.ShouldAutoContinue);
+        first.Update(0.01f);
+        Assert.True(first.ShouldAutoContinue);
         first.Reset();
+        Assert.False(first.ShouldAutoContinue);
         Assert.Null(first.Result);
         Assert.Equal(CoinSide.Heads, first.Call);
     }

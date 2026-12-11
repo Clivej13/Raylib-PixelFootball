@@ -19,6 +19,17 @@ internal sealed class PlayCatalog
     public IReadOnlyList<PlaySlot> Slots => _slots;
     public KickReturnPlay DefaultPlay => _slots[0].Play!;
 
+    public KickReturnPlay PickCpuReturn(Random? random = null)
+    {
+        KickReturnPlay[] plays = _slots
+            .Where(slot => slot.Available)
+            .Select(slot => slot.Play!)
+            .ToArray();
+        if (plays.Length == 0)
+            throw new InvalidOperationException("No return plays are available.");
+        return plays[(random ?? Random.Shared).Next(plays.Length)];
+    }
+
     public static PlayCatalog Load(string path)
     {
         PlayCatalogFile file = JsonSerializer.Deserialize<PlayCatalogFile>(

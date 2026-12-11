@@ -99,6 +99,14 @@ internal sealed class FieldScroller
         Top = Math.Clamp(Top, _fieldTop, _fieldBottom - ViewHeight);
     }
 
+    public void CenterOn(float worldY)
+    {
+        if (!float.IsFinite(worldY))
+            throw new ArgumentOutOfRangeException(nameof(worldY));
+        Top = Math.Clamp(worldY - ViewHeight / 2f,
+            _fieldTop, _fieldBottom - ViewHeight);
+    }
+
     public void Follow(float playerY, int scoringDirection = 0,
         bool movingTowardScore = false)
     {

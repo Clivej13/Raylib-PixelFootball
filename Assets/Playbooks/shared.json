@@ -1,0 +1,85 @@
+{
+  "Id": "shared",
+  "Formations": [
+    {
+      "Id": "ace-12",
+      "Name": "ACE",
+      "Side": "Offense",
+      "Personnel": "12",
+      "Slots": [
+        { "Id": "WR-L", "Position": "WR", "Depth": 1, "LateralYards": -23, "DepthYards": -1 },
+        { "Id": "TE-L", "Position": "TE", "Depth": 1, "LateralYards": -8, "DepthYards": 0 },
+        { "Id": "LT", "Position": "OL", "Depth": 1, "LateralYards": -4.8, "DepthYards": 0 },
+        { "Id": "LG", "Position": "OL", "Depth": 2, "LateralYards": -2.4, "DepthYards": 0 },
+        { "Id": "C", "Position": "OL", "Depth": 3, "LateralYards": 0, "DepthYards": 0 },
+        { "Id": "RG", "Position": "OL", "Depth": 4, "LateralYards": 2.4, "DepthYards": 0 },
+        { "Id": "RT", "Position": "OL", "Depth": 5, "LateralYards": 4.8, "DepthYards": 0 },
+        { "Id": "TE-R", "Position": "TE", "Depth": 2, "LateralYards": 8, "DepthYards": 0 },
+        { "Id": "WR-R", "Position": "WR", "Depth": 2, "LateralYards": 23, "DepthYards": -1 },
+        { "Id": "QB", "Position": "QB", "Depth": 1, "LateralYards": 0, "DepthYards": -2 },
+        { "Id": "RB", "Position": "RB", "Depth": 1, "LateralYards": 0, "DepthYards": -5 }
+      ],
+      "Plays": [
+        {
+          "Id": "ace-a-gap",
+          "Name": "A GAP RUN",
+          "Kind": "Run",
+          "BallCarrierSlot": "RB",
+          "RunGapLateralYards": -1.2,
+          "Assignments": [
+            { "Slot": "WR-L", "Action": "Stalk" },
+            { "Slot": "TE-L", "Action": "Block" },
+            { "Slot": "LT", "Action": "Block" },
+            { "Slot": "LG", "Action": "Block" },
+            { "Slot": "C", "Action": "Block" },
+            { "Slot": "RG", "Action": "Block" },
+            { "Slot": "RT", "Action": "Block" },
+            { "Slot": "TE-R", "Action": "Block" },
+            { "Slot": "WR-R", "Action": "Stalk" },
+            { "Slot": "QB", "Action": "Handoff" },
+            { "Slot": "RB", "Action": "RunGap" }
+          ]
+        }
+      ]
+    },
+    {
+      "Id": "base-4-3",
+      "Name": "4-3",
+      "Side": "Defense",
+      "Personnel": "4-3",
+      "Slots": [
+        { "Id": "DE-L", "Position": "DL", "Depth": 1, "LateralYards": -5, "DepthYards": 2.5 },
+        { "Id": "DT-L", "Position": "DL", "Depth": 2, "LateralYards": -1.7, "DepthYards": 2.5 },
+        { "Id": "DT-R", "Position": "DL", "Depth": 3, "LateralYards": 1.7, "DepthYards": 2.5 },
+        { "Id": "DE-R", "Position": "DL", "Depth": 4, "LateralYards": 5, "DepthYards": 2.5 },
+        { "Id": "LB-L", "Position": "LB", "Depth": 1, "LateralYards": -7, "DepthYards": 5 },
+        { "Id": "LB-M", "Position": "LB", "Depth": 2, "LateralYards": 0, "DepthYards": 5 },
+        { "Id": "LB-R", "Position": "LB", "Depth": 3, "LateralYards": 7, "DepthYards": 5 },
+        { "Id": "CB-L", "Position": "CB", "Depth": 1, "LateralYards": -23, "DepthYards": 2 },
+        { "Id": "CB-R", "Position": "CB", "Depth": 2, "LateralYards": 23, "DepthYards": 2 },
+        { "Id": "S-L", "Position": "S", "Depth": 1, "LateralYards": -9, "DepthYards": 12 },
+        { "Id": "S-R", "Position": "S", "Depth": 2, "LateralYards": 9, "DepthYards": 12 }
+      ],
+      "Plays": [
+        {
+          "Id": "cover-2-man",
+          "Name": "COVER 2 MAN",
+          "Kind": "Coverage",
+          "Assignments": [
+            { "Slot": "DE-L", "Action": "Rush" },
+            { "Slot": "DT-L", "Action": "Rush" },
+            { "Slot": "DT-R", "Action": "Rush" },
+            { "Slot": "DE-R", "Action": "Rush" },
+            { "Slot": "LB-L", "Action": "Man", "TargetSlot": "TE-L" },
+            { "Slot": "LB-M", "Action": "Man", "TargetSlot": "RB" },
+            { "Slot": "LB-R", "Action": "Man", "TargetSlot": "TE-R" },
+            { "Slot": "CB-L", "Action": "Man", "TargetSlot": "WR-L" },
+            { "Slot": "CB-R", "Action": "Man", "TargetSlot": "WR-R" },
+            { "Slot": "S-L", "Action": "DeepHalf" },
+            { "Slot": "S-R", "Action": "DeepHalf" }
+          ]
+        }
+      ]
+    }
+  ]
+}

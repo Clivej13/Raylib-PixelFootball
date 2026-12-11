@@ -3,6 +3,8 @@ using RaylibGameFramework.Input;
 
 namespace RaylibPixelFootball.Game;
 
+internal enum ScrimmageArrivalStage { Inactive, Gather, Huddle, Formation }
+
 // A playable kickoff with full team rosters and position-group sidelines.
 internal sealed class FieldScene
 {
@@ -17,7 +19,11 @@ internal sealed class FieldScene
     private float _sidelineElapsed;
     private PlayerEntity? _runner;
     private PlayerEntity? _kicker;
+    private PlayerEntity? _controlledCoverage;
     private readonly KickoffRunup _kickRunup = new();
+    private readonly KickoffControl _kickControl = new();
+    private KickoffUserRole _userRole = KickoffUserRole.Kick;
+    private KickoffControlArtwork? _kickoffArtwork;
     private KickReturnPlay _play = PlayCatalog.Current.DefaultPlay;
     private PlayerEntity[] _assignedReturners = [];
     private int _selectedReturnerIndex;
@@ -55,6 +61,18 @@ internal sealed class FieldScene
     private readonly PostPlayExit _lineupEntrance = new();
     private readonly PostPlayExit _captainLineupEntrance = new();
     private KickReturnPlay? _pendingPlay;
+    private ScrimmageMatchup? _scrimmageMatchup;
+    private ScrimmageDrive? _scrimmageDrive;
+    private readonly PostPlayExit _scrimmageGather = new();
+    private readonly PostPlayExit _scrimmageLineup = new();
+    private readonly PostPlayExit _scrimmageCornerLineup = new();
+    private readonly Dictionary<PlayerEntity, Vector2> _scrimmageHuddleTargets = [];
+    private readonly Dictionary<PlayerEntity, Vector2> _scrimmageFormationTargets = [];
+    private ScrimmageArrivalStage _scrimmageArrival;
+    private float _scrimmageHuddleElapsed;
+    private readonly Dictionary<string, PlayerEntity> _scrimmageOffense = [];
+    private readonly Dictionary<string, PlayerEntity> _scrimmageDefense = [];
+    private Vector2 _scrimmageSpot;
     private int _observedCatchAttempts;
     private KickoffBlocking? _blocks;
     private KickoffBlocking? _reverseBlocks;
@@ -80,11 +98,18 @@ internal sealed class FieldScene
     public int FieldPlayerCount => _fieldPlayers.Length;
     public string PlayId => _play.Id;
     public int AssignedReturnerCount => _assignedReturners.Length;
-    public bool CanSwitchReturner => _assignedReturners.Length > 1
+    public KickoffUserRole UserRole => _userRole;
+    public bool CanSwitchReturner => _userRole == KickoffUserRole.Receive
+        && _assignedReturners.Length > 1
         && !HomeHasReturnAssignment && !_kickoff.Ball.IsCarried
         && _kickoff.Phase is not (KickoffPhase.Return or KickoffPhase.Dead);
     public int SelectedReturnerNumber => _selectedReturnerIndex + 1;
     public Vector2 ControlledReturnerPosition => ControlledReturner?.Position ?? PlayerPosition;
+    public Vector2 ControlledCoveragePosition => _controlledCoverage?.Position ?? KickerPosition;
+    public bool CanSwitchCoveragePlayer => _userRole == KickoffUserRole.Kick
+        && _kickRunup.Complete
+        && _kickoff.Phase is KickoffPhase.Flight or KickoffPhase.Bounce
+            or KickoffPhase.Loose or KickoffPhase.Return;
     public int SidelinePlayerCount => _sidelinePlayers.Length + _returnedToSideline.Count;
     public int RosterPlayerCount => _rosterActors.Length;
     public int CaptainCount => _rosterActors.Count(actor => actor.Member.Captain);
@@ -105,9 +130,40 @@ internal sealed class FieldScene
         && _captainLineupEntrance.RemainingCount == 0;
     public bool PostPlayFieldClearComplete => _postPlaySpot.Complete
         && _postPlayExit.Active && _postPlayExit.RemainingCount == 0;
+    public bool ScrimmageLineupArrived => _scrimmageArrival
+        == ScrimmageArrivalStage.Formation
+        && _scrimmageLineup.RemainingCount == 0
+        && _scrimmageCornerLineup.Active
+        && _scrimmageCornerLineup.RemainingCount == 0;
+    public bool ScrimmageFieldClearComplete => _scrimmageDrive?.Complete == true
+        && _postPlaySpot.Complete && _postPlayExit.Active
+        && _postPlayExit.RemainingCount == 0;
+    public bool CanBeginScrimmageLineup => _scrimmageDrive is null
+        ? PostPlayFieldClearComplete : ScrimmageFieldClearComplete;
+    public bool HasScrimmagePresentation => _scrimmageDrive is not null;
+    public Vector2 DeadScrimmageSpotPosition => _scrimmageDrive?.BallPosition
+        ?? throw new InvalidOperationException("No scrimmage play has ended.");
+    public string ScrimmageStatus => _scrimmageDrive?.Status
+        ?? (_scrimmageArrival switch
+        {
+            ScrimmageArrivalStage.Gather => "OFFENSE HUDDLING  |  DEFENSE SETTING UP",
+            ScrimmageArrivalStage.Huddle => "PLAY CALL IN THE HUDDLE",
+            ScrimmageArrivalStage.Formation => "BREAK HUDDLE  |  LINE UP",
+            _ => "PLAYERS COMING TO THE LINE OF SCRIMMAGE"
+        });
+    public ScrimmagePhase ScrimmagePhase => _scrimmageDrive?.Phase
+        ?? ScrimmagePhase.PreSnap;
+    public Vector2 ScrimmageSpotPosition => _postPlaySpot.SpotPosition;
+    public ScrimmageSpot? NextScrimmageSpot => KickoffScrimmageSpot.Resolve(
+        _kickoff.EndReason, _kickoff.Ball.WasPossessed ? _runner?.Team : null,
+        _kickoff.BallPosition, FieldTop, FieldBottom);
     public Vector2 PlayerPosition => _runner?.Position ?? new Vector2(160, -82);
     public Vector2 KickerPosition => _kicker?.Position ?? Vector2.Zero;
     public PlayerAnimationKind KickerAnimation => _kicker?.Animation ?? PlayerAnimationKind.Idle;
+    public bool CanAimKick => _userRole == KickoffUserRole.Kick
+        && !_kickControl.Kicked && _kickoff.Phase == KickoffPhase.Windup;
+    public float KickPower => _kickControl.Power;
+    public float KickDirection => _kickControl.Direction;
     public string PlayerTeam => _runner?.Team.ToString() ?? "Away";
     public string PlayerAnimation => _runner?.AnimationName ?? "Idle";
     public string PlayerPlayStateName => _runner?.PlayState.ToString() ?? "Running";
@@ -115,7 +171,9 @@ internal sealed class FieldScene
     public int PlayerFrame => _runner?.FrameIndex ?? 0;
     public float CameraTop => _scroller.Top;
     public float CameraViewHeight => _scroller.ViewHeight;
-    public string KickoffStatus => _kickoff.Phase == KickoffPhase.Dead
+    public string KickoffStatus => CanAimKick
+        ? "KICKOFF  |  Aim and time your kick"
+        : _kickoff.Phase == KickoffPhase.Dead
         && !_postPlaySpot.Complete
         ? _postPlaySpot.Stage switch
         {
@@ -128,7 +186,11 @@ internal sealed class FieldScene
             ? "PLAY OVER  |  Players leaving the field"
             : _kickoff.Phase == KickoffPhase.Windup && !_kickRunup.Complete
                 ? "KICKOFF  |  Kicker running up to the ball"
-                : _kickoff.Status;
+                : _userRole == KickoffUserRole.Receive
+                    && _kickoff.Phase == KickoffPhase.Return
+                    && _runner?.Team == TeamId.Away
+                    ? "RETURN  |  Run toward the scoring end zone"
+                    : _kickoff.Status;
     public string KickoffPhaseName => _kickoff.Phase.ToString();
     public bool IsKickoffDead => _kickoff.Phase == KickoffPhase.Dead;
     public int ActiveBlockCount => ActiveBlocks?.ActiveCount ?? 0;
@@ -193,14 +255,50 @@ internal sealed class FieldScene
 
     public void AttachBall(BallSpriteAssets ballSprites) => _ballSprites = ballSprites;
 
+    public void AttachKickoffArtwork(KickoffControlArtwork artwork) =>
+        _kickoffArtwork = artwork;
+
     public void AttachMarkers(PlayerMarkerAssets markers) => _markers = markers;
 
     public void AttachReferees(RefereeSpriteAssets referees) => _refereeSprites = referees;
 
     public void AttachCoaches(CoachSpriteAssets coaches) => _coachSprites = coaches;
 
+    private void RestoreKickoffRoster()
+    {
+        if (_rosterActors.Length == 0) return;
+        _fieldPlayers = [.. new[] { TeamId.Home, TeamId.Away }
+            .SelectMany(team => _rosterActors
+                .Where(actor => actor.Roster.Team == team
+                    && actor.Member.KickoffSlot >= 0)
+                .OrderBy(actor => actor.Member.KickoffSlot)
+                .Select(actor => actor.Player))];
+        _sidelinePlayers = _rosterActors
+            .Where(actor => actor.Member.KickoffSlot < 0)
+            .Select(actor => actor.Player).ToArray();
+        _returnedToSideline.Clear();
+        _scrimmageDrive = null;
+        _scrimmageMatchup = null;
+        _scrimmageOffense.Clear();
+        _scrimmageDefense.Clear();
+        _scrimmageGather.Reset();
+        _scrimmageLineup.Reset();
+        _scrimmageCornerLineup.Reset();
+        _scrimmageHuddleTargets.Clear();
+        _scrimmageFormationTargets.Clear();
+        _scrimmageArrival = ScrimmageArrivalStage.Inactive;
+        _postPlayExit.Reset();
+        _postPlaySpot.Reset();
+        _kicker = _fieldPlayers[_play.KickerIndex];
+        _runner = _fieldPlayers[_play.PrimaryReturnerIndex];
+        _assignedReturners = _play.Returners
+            .Select(index => _fieldPlayers[index]).ToArray();
+        _selectedReturnerIndex = 0;
+    }
+
     public void BeginWarmups()
     {
+        RestoreKickoffRoster();
         _pregameExit.Reset();
         _captainGather.Reset();
         _captainWalkStarts.Clear();
@@ -374,6 +472,296 @@ internal sealed class FieldScene
         DrawWarmups(zoom);
     }
 
+    public void BeginScrimmageLineup(ScrimmageMatchup matchup,
+        ScrimmageSpot spot)
+    {
+        if (!CanBeginScrimmageLineup)
+            throw new InvalidOperationException(
+                "The previous play must be spotted and the field cleared first.");
+        if (matchup.OffenseTeam != spot.Possession)
+            throw new ArgumentException("The offense must have possession.");
+        _scrimmageMatchup = matchup;
+        _scrimmageDrive = null;
+        _scrimmageSpot = spot.Position;
+        _scrimmageOffense.Clear();
+        _scrimmageDefense.Clear();
+        _scrimmageHuddleTargets.Clear();
+        _scrimmageFormationTargets.Clear();
+        int direction = FieldPlayBounds.ScoringDirection(spot.Possession);
+        AddLineup(matchup.OffenseFormation, matchup.OffenseTeam,
+            _scrimmageOffense);
+        AddLineup(matchup.DefenseFormation, matchup.DefenseTeam,
+            _scrimmageDefense);
+        _fieldPlayers = [.. _scrimmageOffense.Values, .. _scrimmageDefense.Values];
+        _sidelinePlayers = _rosterActors
+            .Where(actor => !_fieldPlayers.Contains(actor.Player))
+            .Select(actor => actor.Player).ToArray();
+        _returnedToSideline.Clear();
+        _postPlayExit.Reset();
+        _postPlaySpot.Reset();
+        _scrimmageGather.Reset();
+        _scrimmageLineup.Reset();
+        _scrimmageCornerLineup.Reset();
+        _scrimmageHuddleElapsed = 0f;
+        foreach (PlayerEntity player in _fieldPlayers)
+            player.Reset(player.Position,
+                player.Team == matchup.OffenseTeam
+                    ? direction > 0 ? 4 : 0
+                    : direction > 0 ? 0 : 4);
+        PlayerEntity quarterback = _scrimmageOffense["QB"];
+        _scrimmageHuddleTargets.Add(quarterback,
+            ScrimmageHuddleLayout.Offense(_scrimmageSpot, direction, -1, 10,
+                FieldTop, FieldBottom));
+        string[] offenseRing = _scrimmageOffense.Keys
+            .Where(slot => slot != "QB").ToArray();
+        for (int index = 0; index < offenseRing.Length; index++)
+            _scrimmageHuddleTargets.Add(_scrimmageOffense[offenseRing[index]],
+                ScrimmageHuddleLayout.Offense(_scrimmageSpot, direction,
+                    index, offenseRing.Length, FieldTop, FieldBottom));
+        _scrimmageHuddleTargets.Add(_scrimmageDefense["LB-M"],
+            ScrimmageHuddleLayout.Defense(_scrimmageSpot, direction, -1, 8,
+                FieldTop, FieldBottom));
+        string[] defenseRing = _scrimmageDefense.Keys
+            .Where(slot => slot != "LB-M" && !slot.StartsWith("CB-"))
+            .ToArray();
+        for (int index = 0; index < defenseRing.Length; index++)
+            _scrimmageHuddleTargets.Add(_scrimmageDefense[defenseRing[index]],
+                ScrimmageHuddleLayout.Defense(_scrimmageSpot, direction,
+                    index, defenseRing.Length, FieldTop, FieldBottom));
+        foreach (string cornerSlot in new[] { "CB-L", "CB-R" })
+        {
+            ScrimmageAssignment assignment = matchup.DefensePlay.Assignment(cornerSlot);
+            float lateral = matchup.OffenseFormation.Slot(
+                assignment.TargetSlot!).LateralYards;
+            _scrimmageHuddleTargets.Add(_scrimmageDefense[cornerSlot],
+                ScrimmageHuddleLayout.CornerWait(_scrimmageSpot,
+                    direction, lateral, FieldTop, FieldBottom));
+        }
+        _scrimmageGather.Begin(_fieldPlayers, [], [],
+            FieldTop, FieldBottom, player => _scrimmageHuddleTargets[player]);
+        _scrimmageArrival = ScrimmageArrivalStage.Gather;
+        _scroller.Reset();
+        _scroller.Follow(_scrimmageSpot.Y);
+
+        void AddLineup(ScrimmageFormation formation, TeamId team,
+            Dictionary<string, PlayerEntity> lineup)
+        {
+            foreach (FormationSlot slot in formation.Slots)
+            {
+                RosterActor actor = _rosterActors.Single(candidate =>
+                    candidate.Roster.Team == team
+                    && candidate.Member.Position == slot.Position
+                    && candidate.Member.Depth == slot.Depth
+                    && candidate.Member.GameDayActive);
+                lineup.Add(slot.Id, actor.Player);
+                Vector2 position = slot.WorldPosition(_scrimmageSpot, direction);
+                _scrimmageFormationTargets.Add(actor.Player, new Vector2(
+                    Math.Clamp(position.X, FieldPlayBounds.LeftSideline + 3f,
+                        FieldPlayBounds.RightSideline - 3f),
+                    Math.Clamp(position.Y, FieldTop + 18f,
+                        FieldBottom - 6f)));
+            }
+        }
+    }
+
+    public void UpdateScrimmageLineup(float deltaTime)
+    {
+        if (_scrimmageArrival == ScrimmageArrivalStage.Inactive) return;
+        switch (_scrimmageArrival)
+        {
+            case ScrimmageArrivalStage.Gather:
+                _scrimmageGather.Update(deltaTime, FieldTop, FieldBottom,
+                    _fieldPlayers, openLanes: true, speedMultiplier: 3f);
+                if (_scrimmageGather.RemainingCount == 0)
+                {
+                    _scrimmageArrival = ScrimmageArrivalStage.Huddle;
+                    foreach (PlayerEntity player in _fieldPlayers)
+                    {
+                        Vector2 center = player.Team == _scrimmageMatchup!.OffenseTeam
+                            ? _scrimmageHuddleTargets[_scrimmageOffense["QB"]]
+                            : _scrimmageHuddleTargets[_scrimmageDefense["LB-M"]];
+                        if (_scrimmageDefense.Values.Contains(player)
+                            && _rosterByPlayer[player].Member.Position == RosterPosition.CB)
+                            center = _scrimmageFormationTargets[
+                                _scrimmageOffense[_scrimmageMatchup.DefensePlay
+                                    .Assignment(_scrimmageDefense.Single(pair =>
+                                        ReferenceEquals(pair.Value, player)).Key)
+                                    .TargetSlot!]];
+                        player.FaceIdle(PlayerEntity.DirectionFromMovement(
+                            center - player.Position));
+                    }
+                }
+                break;
+            case ScrimmageArrivalStage.Huddle:
+                foreach (PlayerEntity player in _fieldPlayers)
+                    player.AnimateInPlace(deltaTime);
+                _scrimmageHuddleElapsed += deltaTime;
+                if (_scrimmageHuddleElapsed >= ScrimmageHuddleLayout.HoldSeconds)
+                {
+                    PlayerEntity[] corners =
+                    [
+                        _scrimmageDefense["CB-L"], _scrimmageDefense["CB-R"]
+                    ];
+                    _scrimmageLineup.Begin(_fieldPlayers
+                        .Where(player => !corners.Contains(player)).ToArray(),
+                        [], [], FieldTop, FieldBottom,
+                        player => _scrimmageFormationTargets[player]);
+                    _scrimmageArrival = ScrimmageArrivalStage.Formation;
+                }
+                break;
+            case ScrimmageArrivalStage.Formation:
+                _scrimmageLineup.Update(deltaTime, FieldTop, FieldBottom,
+                    _fieldPlayers, openLanes: true, speedMultiplier: 3f);
+                if (!_scrimmageCornerLineup.Active
+                    && new[] { "WR-L", "WR-R" }.All(slot =>
+                        ScrimmageHuddleLayout.ReceiverHasBroken(
+                            _scrimmageOffense[slot].Position,
+                            _scrimmageHuddleTargets[_scrimmageOffense[slot]])))
+                    _scrimmageCornerLineup.Begin(
+                        [_scrimmageDefense["CB-L"], _scrimmageDefense["CB-R"]],
+                        [], [], FieldTop, FieldBottom,
+                        player => _scrimmageFormationTargets[player]);
+                _scrimmageCornerLineup.Update(deltaTime, FieldTop, FieldBottom,
+                    _fieldPlayers, openLanes: true, speedMultiplier: 3f);
+                break;
+        }
+        _scroller.CenterOn(_scrimmageSpot.Y);
+        _referees.Update(deltaTime, _scrimmageSpot, FieldTop, FieldBottom);
+        UpdateSidelines(deltaTime);
+    }
+
+    public void StartScrimmagePlay()
+    {
+        if (!ScrimmageLineupArrived || _scrimmageMatchup is null)
+            throw new InvalidOperationException(
+                "The scrimmage lineup must arrive before the snap.");
+        int offenseFacing = FieldPlayBounds.ScoringDirection(
+            _scrimmageMatchup.OffenseTeam) > 0 ? 4 : 0;
+        foreach (PlayerEntity player in _scrimmageOffense.Values)
+            player.FaceIdle(offenseFacing);
+        foreach (PlayerEntity player in _scrimmageDefense.Values)
+            player.FaceIdle((offenseFacing + 4) % 8);
+        _scrimmageDrive = new ScrimmageDrive(_scrimmageMatchup,
+            _scrimmageSpot, _scrimmageOffense, _scrimmageDefense,
+            FieldTop, FieldBottom);
+    }
+
+    public void UpdateScrimmage(InputController input, float deltaTime)
+    {
+        ScrimmageDrive drive = _scrimmageDrive
+            ?? throw new InvalidOperationException("No scrimmage play is active.");
+        if (!drive.Complete)
+            drive.Update(input, deltaTime);
+        if (drive.Complete)
+        {
+            if (!_postPlaySpot.Active)
+                _postPlaySpot.Begin(drive.RunningBack, drive.BallPosition,
+                    _referees, FieldTop, FieldBottom);
+            if (!_postPlayExit.Active)
+                _postPlayExit.Begin(_fieldPlayers, [], [], FieldTop, FieldBottom,
+                    player => _rosterByPlayer[player].SidelinePosition(FieldTop));
+            _postPlayExit.Update(deltaTime, FieldTop, FieldBottom, _fieldPlayers,
+                heldPlayer: _postPlaySpot.BallReceived
+                    ? null : drive.RunningBack);
+            if (!_postPlaySpot.Complete)
+                _postPlaySpot.Update(deltaTime, drive.RunningBack.Position,
+                    FieldTop, FieldBottom);
+            foreach (PlayerEntity player in _fieldPlayers)
+                if (_postPlayExit.HasExited(player)
+                    && _returnedToSideline.Add(player))
+                    player.Reset(_rosterByPlayer[player].SidelinePosition(FieldTop),
+                        player.Team == TeamId.Home ? 2 : 6);
+        }
+        else
+            _referees.Update(deltaTime, drive.BallPosition,
+                FieldTop, FieldBottom);
+        if (drive.Complete)
+        {
+            _scroller.RestoreDefaultView(deltaTime);
+            _scroller.CenterOn(_postPlaySpot.BallPosition.Y);
+        }
+        else
+            _scroller.Follow(drive.BallPosition.Y,
+                FieldPlayBounds.ScoringDirection(_scrimmageMatchup!.OffenseTeam));
+        UpdateSidelines(deltaTime);
+    }
+
+    public void UpdateDeadBall(InputController input, float deltaTime)
+    {
+        if (_scrimmageDrive is null) Update(input, deltaTime);
+        else UpdateScrimmage(input, deltaTime);
+    }
+
+    public void DrawScrimmage()
+    {
+        if (_artwork is null)
+            throw new InvalidOperationException("Field artwork is not attached.");
+        _artwork.DrawGameplayField();
+        ScrimmageDrive? drive = _scrimmageDrive;
+        PlayerEntity? selected = drive is null ? null
+            : _scrimmageMatchup!.PlayerSide == FormationSide.Offense
+                ? drive.RunningBack : drive.ControlledDefender;
+        if (selected is not null && _markers is not null && !drive!.Complete)
+        {
+            if (ReferenceEquals(selected, drive.Carrier))
+                _markers.DrawPair(selected.Position, _markerPlayback.Frame);
+            else
+            {
+                _markers.DrawControlled(selected.Position, _markerPlayback.Frame);
+                if (drive.Carrier is { } carrier)
+                    _markers.DrawCarrier(carrier.Position, _markerPlayback.Frame);
+            }
+        }
+        foreach (PlayerEntity player in _sidelinePlayers)
+            player.Draw();
+        foreach (PlayerEntity player in _returnedToSideline)
+            player.Draw();
+        if (_ballSprites is not null)
+            foreach (var (position, frame) in SidelinePracticeBalls())
+                _ballSprites.Draw(position, frame);
+        if (_coachSprites is not null)
+            foreach (CoachCrew.Coach coach in _coaches.Coaches)
+                _coachSprites.Draw(coach, coach.Position);
+        if (_refereeSprites is not null)
+            foreach (RefereeCrew.Official official in _referees.Officials)
+                _refereeSprites.Draw(official);
+        foreach (PlayerEntity player in _fieldPlayers
+            .Where(player => !_postPlayExit.HasExited(player))
+            .OrderBy(player => player.Position.Y))
+        {
+            if (drive?.HandoffVisible == true
+                && (ReferenceEquals(player, drive.Quarterback)
+                    || ReferenceEquals(player, drive.RunningBack))
+                && _sprites is not null)
+                _sprites.DrawHandoff(
+                    ReferenceEquals(player, drive.Quarterback)
+                        ? HandoffRole.Quarterback : HandoffRole.RunningBack,
+                    player.Team, drive.HandoffFrame,
+                    player.Position, PlayerEntity.DisplaySize);
+            else if (drive is not null
+                && (drive.Phase == ScrimmagePhase.PreSnap
+                    || drive.HandoffVisible
+                        && ReferenceEquals(player, _scrimmageOffense["C"]))
+                && _sprites is not null && _scrimmageMatchup is not null
+                && player.Team == _scrimmageMatchup.OffenseTeam
+                && _rosterByPlayer[player].Member.Position == RosterPosition.OL)
+            {
+                bool centerSnap = drive.HandoffVisible;
+                _sprites.DrawLinemen(centerSnap ? LinemenAnimation.Snap
+                        : LinemenAnimation.BlockingStance,
+                    player.Team, player.DirectionIndex,
+                    centerSnap ? drive.SnapElapsed : drive.LinemenElapsed,
+                    player.Position, PlayerEntity.DisplaySize);
+            }
+            else
+                player.Draw();
+        }
+        if (_postPlaySpot.BallVisible)
+            _ballSprites?.Draw(_postPlaySpot.BallPosition, _postPlaySpot.BallFrame);
+        else if (drive is null || !drive.BallCarried)
+            _ballSprites?.Draw(drive?.BallPosition ?? _scrimmageSpot, 0);
+    }
+
     public void BeginLineup(KickReturnPlay play)
     {
         _pendingPlay = play;
@@ -436,9 +824,12 @@ internal sealed class FieldScene
                     coach.Position, 0f), PlayerEntity.DisplaySize * scale);
     }
 
-    public void Reset(KickReturnPlay? play = null)
+    public void Reset(KickReturnPlay? play = null,
+        KickoffUserRole role = KickoffUserRole.Kick)
     {
         if (_runner is null || _kicker is null) return;
+        if (!Enum.IsDefined(role)) throw new ArgumentOutOfRangeException(nameof(role));
+        _userRole = role;
         if (play is not null) _play = play;
         _returnedToSideline.Clear();
         _sidelineElapsed = 0f;
@@ -450,6 +841,7 @@ internal sealed class FieldScene
         }
         _coaches.TakeSidelines(FieldTop);
         _kicker = _fieldPlayers[_play.KickerIndex];
+        _controlledCoverage = _kicker;
         _blocks?.EndPlay();
         _reverseBlocks?.EndPlay();
         _runner = _fieldPlayers[_play.PrimaryReturnerIndex];
@@ -489,13 +881,27 @@ internal sealed class FieldScene
         LatestActionName = "None";
         Vector2 kickSpot = _kicker.Position;
         _kickRunup.Begin(kickSpot, _runner.Position);
-        _kickoff.BeginCpuKick(_kickRunup.BallPosition, _runner.Position, _runner.Attributes,
-            FieldTop, FieldBottom);
+        _kickControl.Reset();
+        if (_userRole == KickoffUserRole.Kick)
+            _kickoff.BeginPlayerKick(_kickRunup.BallPosition, _runner.Position,
+                0f, 0.5f, _runner.Attributes, FieldTop, FieldBottom);
+        else
+            _kickoff.BeginCpuKick(_kickRunup.BallPosition, _runner.Position,
+                _runner.Attributes, FieldTop, FieldBottom);
         _kicker.Reset(_kickRunup.StartPosition,
             PlayerEntity.DirectionFromMovement(kickSpot - _kickRunup.StartPosition));
         _referees.Reset(kickSpot, FieldTop, FieldBottom);
         _scroller.Reset();
         _scroller.Follow(_kickoff.CameraTarget.Y);
+    }
+
+    public bool StartPlayerKick()
+    {
+        if (_kicker is null || _runner is null || !CanAimKick) return false;
+        PlayerKick kick = _kickControl.Kick();
+        _kickoff.BeginPlayerKick(_kickRunup.BallPosition, _runner.Position,
+            kick.Direction, kick.Power, _runner.Attributes, FieldTop, FieldBottom);
+        return true;
     }
 
     public void Update(InputController input, float deltaTime)
@@ -508,10 +914,13 @@ internal sealed class FieldScene
             if (!_postPlaySpot.Active)
                 _postPlaySpot.Begin(_postPlayThrower,
                     _postPlayThrower?.Position ?? _kickoff.BallPosition,
-                    _referees, FieldTop, FieldBottom);
-            if (!_postPlaySpot.BallReceived)
-                foreach (PlayerEntity player in _fieldPlayers)
-                    player.AnimateInPlace(deltaTime, _fieldPlayers);
+                    _referees, FieldTop, FieldBottom,
+                    NextScrimmageSpot?.Position);
+            if (!_postPlayExit.Active)
+                _postPlayExit.Begin(_fieldPlayers, [], [], FieldTop, FieldBottom,
+                    player => _rosterByPlayer[player].SidelinePosition(FieldTop));
+            _postPlayExit.Update(deltaTime, FieldTop, FieldBottom, _fieldPlayers,
+                heldPlayer: _postPlaySpot.BallReceived ? null : _postPlayThrower);
             if (_contactTackler is { } tackler && _contactVictim is { } deadVictim
                 && _contactCue.Consume(deadVictim.Animation, deadVictim.FrameIndex))
                 CompleteTackleAtContact(tackler);
@@ -524,18 +933,26 @@ internal sealed class FieldScene
                 _postPlaySpot.Update(deltaTime, _runner.Position, FieldTop, FieldBottom);
             else
                 _referees.Update(deltaTime, _runner.Position, FieldTop, FieldBottom);
-            if (_postPlaySpot.BallReceived)
-            {
-                if (!_postPlayExit.Active)
-                    _postPlayExit.Begin(_fieldPlayers, [], [], FieldTop, FieldBottom,
-                        player => _rosterByPlayer[player].SidelinePosition(FieldTop));
-                _postPlayExit.Update(deltaTime, FieldTop, FieldBottom, _fieldPlayers);
-                foreach (PlayerEntity player in _fieldPlayers)
-                    if (_postPlayExit.HasExited(player) && _returnedToSideline.Add(player))
-                        player.Reset(_rosterByPlayer[player].SidelinePosition(FieldTop),
-                            player.Team == TeamId.Home ? 2 : 6);
-            }
+            foreach (PlayerEntity player in _fieldPlayers)
+                if (_postPlayExit.HasExited(player) && _returnedToSideline.Add(player))
+                    player.Reset(_rosterByPlayer[player].SidelinePosition(FieldTop),
+                        player.Team == TeamId.Home ? 2 : 6);
+            _scroller.RestoreDefaultView(deltaTime);
+            _scroller.CenterOn(_postPlaySpot.BallPosition.Y);
             UpdateSidelines(deltaTime);
+            return;
+        }
+
+        if (_userRole == KickoffUserRole.Kick && !_kickControl.Kicked)
+        {
+            float horizontal = MathF.Abs(input.GetValue("MoveRight"))
+                - MathF.Abs(input.GetValue("MoveLeft"));
+            _kickControl.Update(deltaTime, horizontal);
+            if (input.WasPressed("Kick")) StartPlayerKick();
+            foreach (PlayerEntity player in _fieldPlayers)
+                player.AnimateInPlace(deltaTime);
+            UpdateSidelines(deltaTime);
+            _referees.Update(deltaTime, _kickoff.BallPosition, FieldTop, FieldBottom);
             return;
         }
 
@@ -553,26 +970,47 @@ internal sealed class FieldScene
             return;
         }
 
-        if (input.WasPressed("SwitchReturner")) SwitchReturner();
-        PlayerEntity? controlled = ControlledReturner;
-        if (controlled is null) return;
-        bool manualReturn = !HomeHasReturnAssignment;
-        float x = MathF.Abs(input.GetValue("MoveRight")) - MathF.Abs(input.GetValue("MoveLeft"));
-        float y = MathF.Abs(input.GetValue("MoveDown")) - MathF.Abs(input.GetValue("MoveUp"));
-        if (manualReturn && _kickoff.Phase == KickoffPhase.Return)
-            HandleActionInput(input, controlled);
+        if (input is not null && input.WasPressed("SwitchReturner"))
+        {
+            if (_userRole == KickoffUserRole.Receive) SwitchReturner();
+            else SwitchCoveragePlayer();
+        }
+        PlayerEntity? controlledReturner = ControlledReturner;
+        bool manualReturn = _userRole == KickoffUserRole.Receive
+            && !HomeHasReturnAssignment && controlledReturner is not null;
+        bool manualCoverage = _userRole == KickoffUserRole.Kick
+            && _kickoff.Phase != KickoffPhase.Windup
+            && _controlledCoverage is not null;
+        float x = input is null ? 0f : MathF.Abs(input.GetValue("MoveRight"))
+            - MathF.Abs(input.GetValue("MoveLeft"));
+        float y = input is null ? 0f : MathF.Abs(input.GetValue("MoveDown"))
+            - MathF.Abs(input.GetValue("MoveUp"));
+        if (manualReturn && _kickoff.Phase == KickoffPhase.Return && input is not null)
+            HandleActionInput(input, controlledReturner!);
         float previousRunnerY = _runner.Position.Y;
         int scoringDirection = FieldPlayBounds.ScoringDirection(_runner.Team);
         if (manualReturn)
         {
             if (_kickoff.Phase != KickoffPhase.Return)
-                controlled.SetPlayState(PlayerPlayState.Recovering);
-            controlled.Update(new Vector2(x, y), deltaTime, FieldTop, FieldBottom,
-                _fieldPlayers);
+                controlledReturner!.SetPlayState(PlayerPlayState.Recovering);
+            controlledReturner!.Update(new Vector2(x, y), deltaTime,
+                FieldTop, FieldBottom, _fieldPlayers);
         }
-        else if (_kickoff.Phase == KickoffPhase.Return)
-            _runner.Update(CpuCarrierMovement(_runner), deltaTime, FieldTop,
-                FieldBottom, _fieldPlayers);
+        if (manualCoverage)
+        {
+            if (input is not null && input.WasPressed("BullRush"))
+                _controlledCoverage!.StartAction(PlayerAnimationKind.BullRush);
+            _controlledCoverage!.SetPlayState(
+                _kickoff.Phase is KickoffPhase.Bounce or KickoffPhase.Loose
+                    ? PlayerPlayState.Recovering : PlayerPlayState.Running);
+            _controlledCoverage.Update(new Vector2(x, y), deltaTime,
+                FieldTop, FieldBottom, _fieldPlayers);
+        }
+        if (_kickoff.Phase == KickoffPhase.Return
+            && !manualReturn
+            && (!manualCoverage || !ReferenceEquals(_runner, _controlledCoverage)))
+            _runner.Update(CpuCarrierMovement(_runner), deltaTime,
+                FieldTop, FieldBottom, _fieldPlayers);
         bool movingTowardScore = _kickoff.Phase == KickoffPhase.Return
             && _kickoff.Ball.IsCarried
             && (_runner.Position.Y - previousRunnerY) * scoringDirection > 0.001f;
@@ -581,31 +1019,37 @@ internal sealed class FieldScene
             CompleteTackleAtContact(contactTackler);
 
         SituationalWeights situation = ActionProfiles.Weights.Situational;
-        bool contested = _fieldPlayers.Take(11).Any(player =>
-            KickoffPlay.Near(player.Position, controlled.Position,
+        bool contested = manualReturn && _fieldPlayers.Take(11).Any(player =>
+            KickoffPlay.Near(player.Position, controlledReturner!.Position,
                 situation.CatchCoverageRadius));
-        var catchFactors = new CatchFactors(BallVelocity: situation.CatchBallVelocity,
+        var controlledCatchFactors = new CatchFactors(
+            BallVelocity: situation.CatchBallVelocity,
             DefensiveCoverage: contested ? situation.CatchDefensiveCoverage : 0,
-            DefensiveContact: _fieldPlayers.Take(11).Any(player =>
-                KickoffPlay.Near(player.Position, controlled.Position,
+            DefensiveContact: manualReturn && _fieldPlayers.Take(11).Any(player =>
+                KickoffPlay.Near(player.Position, controlledReturner!.Position,
                     situation.CatchContactRadius))
                 ? situation.CatchDefensiveContact : 0,
             ReceiverMovement: x * x + y * y
                 > situation.CatchMovementThresholdSquared
                 ? situation.CatchReceiverMovement : 0,
-            BodyPosition: controlled.DirectionIndex == 4 ? situation.CatchBodyPosition : 0,
-            CatchRadius: Vector2.DistanceSquared(controlled.Position, _kickoff.PursuitTarget)
-                > situation.CatchRadiusPenaltyDistanceSquared
+            BodyPosition: manualReturn && controlledReturner!.DirectionIndex == 4
+                ? situation.CatchBodyPosition : 0,
+            CatchRadius: manualReturn
+                && Vector2.DistanceSquared(controlledReturner!.Position,
+                    _kickoff.PursuitTarget)
+                    > situation.CatchRadiusPenaltyDistanceSquared
                 ? situation.CatchRadius : 0);
         BallPickupCandidate[] candidates = _fieldPlayers
             .Select((player, index) => new { player, index })
             .Where(entry => entry.player.CanRecoverBall)
             .Select(entry => new BallPickupCandidate(entry.index, entry.player.Position,
-                entry.player.Attributes, ReferenceEquals(entry.player, controlled)
-                    ? catchFactors : new CatchFactors(
-                        BallVelocity: situation.CatchBallVelocity)))
+                entry.player.Attributes,
+                manualReturn && ReferenceEquals(entry.player, controlledReturner)
+                    ? controlledCatchFactors
+                    : new CatchFactors(BallVelocity: situation.CatchBallVelocity)))
             .ToArray();
-        _kickoff.Update(deltaTime, controlled.Position, candidates);
+        _kickoff.Update(deltaTime,
+            controlledReturner?.Position ?? _runner.Position, candidates);
         if (_kickoff.Ball.CatchAttempts > _observedCatchAttempts
             && _kickoff.LastCatchResult is { } catchResult)
         {
@@ -721,7 +1165,7 @@ internal sealed class FieldScene
         {
             RosterActor actor = _rosterActors[index];
             PlayerEntity player = actor.Player;
-            if (actor.Member.KickoffSlot >= 0
+            if (_fieldPlayers.Contains(player)
                 && !_returnedToSideline.Contains(player))
                 continue;
             player.AnimateInPlace(deltaTime);
@@ -755,7 +1199,7 @@ internal sealed class FieldScene
                 _rosterActors.FirstOrDefault(actor => actor.Roster.Team == team
                     && actor.Member.Position == position
                     && actor.Member.Depth == depth
-                    && (actor.Member.KickoffSlot < 0
+                    && (!_fieldPlayers.Contains(actor.Player)
                         || _returnedToSideline.Contains(actor.Player)));
             Find(RosterPosition.QB, 1)?.Player.StartAction(
                 PlayerAnimationKind.Throw, interrupt: true);
@@ -774,7 +1218,7 @@ internal sealed class FieldScene
             RosterActor? Find(RosterPosition position, int depth) =>
                 _rosterActors.FirstOrDefault(actor => actor.Roster.Team == team
                     && actor.Member.Position == position && actor.Member.Depth == depth
-                    && (actor.Member.KickoffSlot < 0
+                    && (!_fieldPlayers.Contains(actor.Player)
                         || _returnedToSideline.Contains(actor.Player)));
             RosterActor? passer = Find(RosterPosition.QB, 1);
             RosterActor? receiver = Find(RosterPosition.QB, 2);
@@ -804,8 +1248,9 @@ internal sealed class FieldScene
     {
         _cameraTargets.Clear();
         _cameraTargets.Add(_kickoff.BallPosition);
-        PlayerEntity? focusPlayer = HomeHasReturnAssignment
-            ? _runner : ControlledReturner;
+        PlayerEntity? focusPlayer = _userRole == KickoffUserRole.Kick
+            ? _controlledCoverage
+            : HomeHasReturnAssignment ? _runner : ControlledReturner;
         if (focusPlayer is not null)
             _cameraTargets.Add(focusPlayer.Position);
         _scroller.FrameTargets(_cameraTargets, deltaTime);
@@ -998,6 +1443,20 @@ internal sealed class FieldScene
         tackler.BeginTackleRecovery();
     }
 
+    public bool SwitchCoveragePlayer()
+    {
+        if (!CanSwitchCoveragePlayer) return false;
+        PlayerEntity? nearest = _fieldPlayers.Take(11)
+            .Where(player => !player.IsDowned)
+            .OrderBy(player => Vector2.DistanceSquared(
+                player.Position, _kickoff.BallPosition))
+            .FirstOrDefault();
+        if (nearest is null || ReferenceEquals(nearest, _controlledCoverage))
+            return false;
+        _controlledCoverage = nearest;
+        return true;
+    }
+
     public bool SwitchReturner()
     {
         if (!CanSwitchReturner) return false;
@@ -1030,7 +1489,8 @@ internal sealed class FieldScene
         if (_kickoff.Phase == KickoffPhase.Windup)
         {
             foreach (PlayerEntity player in _fieldPlayers)
-                if (!ReferenceEquals(player, ControlledReturner))
+                if (_userRole != KickoffUserRole.Receive
+                    || !ReferenceEquals(player, ControlledReturner))
                     player.AnimateInPlace(deltaTime);
             return;
         }
@@ -1043,7 +1503,12 @@ internal sealed class FieldScene
             && (_kickoff.Phase is KickoffPhase.Bounce or KickoffPhase.Loose);
         blocks?.Update(deltaTime, pursuitTarget, FieldTop, FieldBottom, _fieldPlayers,
             _runner, pursueLooseBall: looseAfterPossession,
-            controlledPlayer: HomeHasReturnAssignment ? null : ControlledReturner);
+            controlledPlayer: _userRole == KickoffUserRole.Receive
+                && !HomeHasReturnAssignment ? ControlledReturner
+                : _userRole == KickoffUserRole.Kick && HomeHasReturnAssignment
+                    ? _controlledCoverage : null,
+            controlledCoveragePlayer: _userRole == KickoffUserRole.Kick
+                && !HomeHasReturnAssignment ? _controlledCoverage : null);
         UpdateAssignedReturners(deltaTime);
         if (blocks?.LastResolution is { } block && !ReferenceEquals(block, previousBlock))
         {
@@ -1067,10 +1532,11 @@ internal sealed class FieldScene
 
         foreach (PlayerEntity returner in _assignedReturners)
         {
-            if (ReferenceEquals(returner, ControlledReturner)) continue;
-            // A switched-away returner holds position until the ball is loose.
-            if ((_kickoff.Phase is KickoffPhase.Windup or KickoffPhase.Flight
-                or KickoffPhase.Return) || returner.IsDowned)
+            if (_userRole == KickoffUserRole.Receive
+                && ReferenceEquals(returner, ControlledReturner)) continue;
+            if (_kickoff.Phase == KickoffPhase.Windup || returner.IsDowned
+                || _userRole == KickoffUserRole.Receive
+                    && _kickoff.Phase == KickoffPhase.Flight)
             {
                 returner.AnimateInPlace(deltaTime, _fieldPlayers);
                 continue;
@@ -1096,7 +1562,11 @@ internal sealed class FieldScene
         if (_artwork is null)
             throw new InvalidOperationException("Field artwork must be attached before drawing.");
         _artwork.DrawGameplayField();
-        if (_kickoff.LandingMarkerVisible)
+        if (CanAimKick)
+            _kickoffArtwork?.DrawArrow(_kickRunup.BallPosition,
+                _kickControl.Direction);
+        if ((_userRole == KickoffUserRole.Receive || _kickControl.Kicked)
+            && _kickoff.LandingMarkerVisible)
         {
             Vector2 markerCenter = _kickoff.Phase == KickoffPhase.Bounce
                 ? BallSpriteAssets.VisualCenter(_kickoff.MarkerPosition)
@@ -1106,7 +1576,10 @@ internal sealed class FieldScene
         }
         if (_kickoff.Phase != KickoffPhase.Dead && _markers is not null)
         {
-            PlayerEntity? selected = HomeHasReturnAssignment ? null : ControlledReturner;
+            PlayerEntity? selected = _userRole == KickoffUserRole.Receive
+                ? HomeHasReturnAssignment ? null : ControlledReturner
+                : !_kickControl.Kicked || !_kickRunup.Complete
+                    ? _kicker : _controlledCoverage;
             PlayerEntity? carrier = _kickoff.Ball.IsCarried
                 && _kickoff.Ball.CarrierId is int carrierId
                 && (uint)carrierId < (uint)_fieldPlayers.Length
